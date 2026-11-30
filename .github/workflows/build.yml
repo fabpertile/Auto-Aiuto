@@ -1,0 +1,19 @@
+name: Build AUTO AIUTO (macOS VST3)
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -B build -S . -DCMAKE_BUILD_TYPE=Release
+      - name: Build VST3
+        run: cmake --build build --config Release --target AUTOAIUTO_VST3
+      - name: Upload VST3
+        uses: actions/upload-artifact@v4
+        with:
+          name: AUTO-AIUTO-VST3-mac
+          path: build/AUTOAIUTO_artefacts/Release/VST3/AUTO AIUTO.vst3
