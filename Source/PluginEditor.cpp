@@ -10,8 +10,6 @@ void AutoAiutoLevelMeter::paint(juce::Graphics& g)
     const float db = level > 0.000001f ? juce::Decibels::gainToDecibels(level) : -60.0f;
     const float proportion = juce::jlimit(0.0f, 1.0f, (db + 60.0f) / 60.0f);
     const float filledHeight = inner.getHeight() * proportion;
-    auto active = inner.withTop(inner.getBottom() - filledHeight);
-
     // Segmented meter with a conventional green / amber / red level progression.
     const int segments = 30;
     const float gap = 2.0f;
