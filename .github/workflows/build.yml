@@ -10,8 +10,15 @@ jobs:
       - uses: actions/checkout@v5
       - name: Configure
         run: cmake -B build -S . -DCMAKE_BUILD_TYPE=Release
-      - name: Build VST3
-        run: cmake --build build --config Release --target AUTOAIUTO_VST3
+      - name: Build VST3 and MIDI bridge
+        run: |
+          cmake --build build --config Release --target AUTOAIUTO_VST3
+          cmake --build build --config Release --target AUTOAIUTO_MIDI_Bridge
+      - name: Upload MIDI bridge
+        uses: actions/upload-artifact@v4
+        with:
+          name: AUTO-AIUTO-MIDI-Bridge-mac
+          path: build/AUTOAIUTO_MIDI_Bridge
       - name: Upload VST3
         uses: actions/upload-artifact@v4
         with:
