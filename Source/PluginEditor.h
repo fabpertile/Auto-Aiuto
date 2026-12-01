@@ -2,6 +2,14 @@
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
 
+class AutoAiutoLevelMeter : public juce::Component {
+public:
+    void setLevel(float newLevel) { level = juce::jlimit(0.0f, 1.0f, newLevel); repaint(); }
+    void paint(juce::Graphics&) override;
+private:
+    float level = 0.0f;
+};
+
 class AutoAiutoAudioProcessorEditor : public juce::AudioProcessorEditor, private juce::Timer {
 public:
     explicit AutoAiutoAudioProcessorEditor(AutoAiutoAudioProcessor&);
@@ -15,7 +23,8 @@ private:
     std::array<juce::Label,6> controlLabels;
     juce::ToggleButton output;
     std::array<juce::Label,8> names;
-    std::array<double,8> meterValues{};
-    std::array<std::unique_ptr<juce::ProgressBar>,8> meters;
+    std::array<AutoAiutoLevelMeter,8> meters;
+    std::array<juce::Slider,8> weights;
+    std::array<juce::Label,8> weightValues;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AutoAiutoAudioProcessorEditor)
 };
