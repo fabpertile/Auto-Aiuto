@@ -30,7 +30,7 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
         slider.setRange(mins[i], maxs[i]);
         slider.setValue(defaults[i]);
         slider.setNumDecimalPlacesToDisplay(0);
-        slider.setTextValueSuffix(i == 4 ? " dBFS" : " ms");
+        slider.setTextValueSuffix(i == 4 ? " dBFS" : i == 5 ? " dB" : " ms");
         slider.onValueChange = [this, i, ids]
         {
             if (auto* parameter = processor.parameters.getParameter(ids[i]))
