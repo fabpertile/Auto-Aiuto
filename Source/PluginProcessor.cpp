@@ -126,7 +126,10 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
     for(int c=0;c<8;++c) {
         const float share=sum>1.0e-8f?weightedActivity[(size_t)c]/sum:0.0f;
         float targetDb=share>0.0f?juce::Decibels::gainToDecibels(share):-maxAtt;
-        targetDb=juce::jlimit(-maxAtt,0.0f,targetDb+9.0f);
+        // Do not add a fixed make-up offset here: it pushes stronger shares
+        // against the 0 dB ceiling and compresses the audible difference between
+        // microphone weights. The weighted share itself defines the relative fader.
+        targetDb=juce::jlimit(-maxAtt,0.0f,targetDb);
 
         const float coeff=targetDb<smoothedGainDb[(size_t)c]?faderA:faderR;
         smoothedGainDb[(size_t)c]=targetDb+(smoothedGainDb[(size_t)c]-targetDb)*std::pow(coeff,(float)n);
