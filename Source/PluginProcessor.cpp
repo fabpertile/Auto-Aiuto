@@ -1,5 +1,9 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 static juce::AudioProcessorValueTreeState::ParameterLayout makeParams() {
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> p;
@@ -14,7 +18,19 @@ static juce::AudioProcessorValueTreeState::ParameterLayout makeParams() {
 AutoAiutoAudioProcessor::AutoAiutoAudioProcessor()
 : AudioProcessor(BusesProperties().withInput("Microphones 1-8", juce::AudioChannelSet::discreteChannels(8), true)), parameters(*this,nullptr,"AUTOAIUTO",makeParams()) { lastCC.fill(-1); }
 bool AutoAiutoAudioProcessor::isBusesLayoutSupported(const BusesLayout& l) const { return l.getMainInputChannelSet().size()==8 && l.getMainOutputChannelSet().isDisabled(); }
-void AutoAiutoAudioProcessor::prepareToPlay(double sr,int) { sampleRate=sr; envelope.fill(0); gainDb.fill(0); lastCC.fill(-1); }
+void AutoAiutoAudioProcessor::prepareToPlay(double sr,int) {
+    sampleRate=sr; envelope.fill(0); gainDb.fill(0); lastCC.fill(-1);
+    if (bridgeSocket >= 0) ::close(bridgeSocket);
+    bridgeSocket = ::socket(AF_INET, SOCK_DGRAM, 0);
+    if (bridgeSocket >= 0) {
+        const int flags = fcntl(bridgeSocket, F_GETFL, 0);
+        fcntl(bridgeSocket, F_SETFL, flags | O_NONBLOCK);
+    }
+}
+AutoAiutoAudioProcessor::~AutoAiutoAudioProcessor() { releaseResources(); }
+void AutoAiutoAudioProcessor::releaseResources() {
+    if (bridgeSocket >= 0) { ::close(bridgeSocket); bridgeSocket = -1; }
+}
 void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce::MidiBuffer& midi) {
     juce::ScopedNoDenormals noDenormals;
     const int n=audio.getNumSamples();
@@ -26,27 +42,27 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
     const float a=std::exp(-1.0f/(float(sampleRate)*attack*0.001f));
     const float r=std::exp(-1.0f/(float(sampleRate)*release*0.001f));
     std::array<float,8> activity{}; float sum=0.0f;
-    for(int c=0;c<8;++c){
-        float peak=0.0f; const float* x=audio.getReadPointer(c);
-        for(int i=0;i<n;++i) peak=std::max(peak,std::abs(x[i]*trim));
-        const float target=peak>juce::Decibels::decibelsToGain(floorDb)?peak:0.0f;
-        const float coeff=target>envelope[(size_t)c]?a:r;
-        envelope[(size_t)c]=target+(envelope[(size_t)c]-target)*std::pow(coeff,(float)n);
-        activity[(size_t)c]=envelope[(size_t)c]; sum+=activity[(size_t)c];
-    }
+    unsigned char bridgePacket[12] = { 'A', 'A', 'I', enabled ? '1' : '0' };
     for(int c=0;c<8;++c){
         const float share=sum>1.0e-8f?activity[(size_t)c]/sum:0.0f;
         float db=share>0.0f?juce::Decibels::gainToDecibels(share):-maxAtt;
         db=juce::jlimit(-maxAtt,0.0f,db+9.0f);
         gainDb[(size_t)c]=db;
-
-        // Match the Edirol Generic Remote: CC7, one independent MIDI channel per mic.
         const int value=juce::jlimit(0,127,(int)std::round((db+maxAtt)/maxAtt*127.0f));
-        if(!enabled){ lastCC[(size_t)c]=-1; continue; }
-        if(lastCC[(size_t)c]<0 || std::abs(value-lastCC[(size_t)c])>=1){
+        bridgePacket[4+c] = static_cast<unsigned char>(value);
+        if(enabled && (lastCC[(size_t)c]<0 || std::abs(value-lastCC[(size_t)c])>=1)){
             midi.addEvent(juce::MidiMessage::controllerEvent(c+1,7,value),0);
             lastCC[(size_t)c]=value;
         }
+        if(!enabled) lastCC[(size_t)c]=-1;
+    }
+    if (bridgeSocket >= 0) {
+        sockaddr_in destination{};
+        destination.sin_family = AF_INET;
+        destination.sin_port = htons(49321);
+        destination.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        ::sendto(bridgeSocket, bridgePacket, sizeof(bridgePacket), 0,
+                 reinterpret_cast<sockaddr*>(&destination), sizeof(destination));
     }
     audio.clear(); // Analysis-only: no audio is passed through or recorded.
 }
