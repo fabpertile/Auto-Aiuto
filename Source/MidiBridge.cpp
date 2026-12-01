@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <thread>
+#include <string>
 
 static std::string midiName(MIDIObjectRef object)
 {
@@ -51,6 +52,8 @@ int main()
 
     MIDIEndpointRef destination = 0;
     std::array<unsigned char, 12> packet{};
+    std::array<int, 8> lastValues{};
+    lastValues.fill(-1);
 
     while (true)
     {
@@ -87,16 +90,22 @@ int main()
 
             MIDIPacketList packetList;
             MIDIPacket* midiPacket = MIDIPacketListInit(&packetList);
+            bool hasChanges = false;
             for (int channel = 0; channel < 8; ++channel)
             {
+                const int value = packet[4 + channel] & 0x7F;
+                if (value == lastValues[(size_t)channel])
+                    continue;
                 const Byte message[] = {
                     static_cast<Byte>(0xB0 | channel),
                     static_cast<Byte>(7),
-                    static_cast<Byte>(packet[4 + channel] & 0x7F)
+                    static_cast<Byte>(value)
                 };
                 midiPacket = MIDIPacketListAdd(&packetList, sizeof(packetList), midiPacket, 0, sizeof(message), message);
+                lastValues[(size_t)channel] = value;
+                hasChanges = true;
             }
-            if (midiPacket != nullptr)
+            if (hasChanges && midiPacket != nullptr)
                 MIDISend(output, destination, &packetList);
         }
         else if (count < 0)
