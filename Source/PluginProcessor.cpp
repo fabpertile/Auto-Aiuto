@@ -53,4 +53,5 @@ std::array<float,8> AutoAiutoAudioProcessor::getActivity() const { return envelo
 std::array<float,8> AutoAiutoAudioProcessor::getGainDb() const { return gainDb; }
 void AutoAiutoAudioProcessor::getStateInformation(juce::MemoryBlock& d){ auto s=parameters.copyState(); std::unique_ptr<juce::XmlElement> x(s.createXml()); copyXmlToBinary(*x,d); }
 void AutoAiutoAudioProcessor::setStateInformation(const void* d,int size){ std::unique_ptr<juce::XmlElement> x(getXmlFromBinary(d,size)); if(x && x->hasTagName(parameters.state.getType())) parameters.replaceState(juce::ValueTree::fromXml(*x)); }
+juce::AudioProcessorEditor* AutoAiutoAudioProcessor::createEditor() { return new AutoAiutoAudioProcessorEditor(*this); }
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter(){ return new AutoAiutoAudioProcessor(); }
