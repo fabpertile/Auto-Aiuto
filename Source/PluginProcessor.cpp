@@ -39,11 +39,12 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
         float db=share>0.0f?juce::Decibels::gainToDecibels(share):-maxAtt;
         db=juce::jlimit(-maxAtt,0.0f,db+9.0f);
         gainDb[(size_t)c]=db;
-        // Provisional mapping: CC20-27 on MIDI channel 1. Nuendo fader mapping needs calibration.
+
+        // Match the Edirol Generic Remote: CC7, one independent MIDI channel per mic.
         const int value=juce::jlimit(0,127,(int)std::round((db+maxAtt)/maxAtt*127.0f));
         if(!enabled){ lastCC[(size_t)c]=-1; continue; }
         if(lastCC[(size_t)c]<0 || std::abs(value-lastCC[(size_t)c])>=1){
-            midi.addEvent(juce::MidiMessage::controllerEvent(1,20+c,value),0);
+            midi.addEvent(juce::MidiMessage::controllerEvent(c+1,7,value),0);
             lastCC[(size_t)c]=value;
         }
     }
