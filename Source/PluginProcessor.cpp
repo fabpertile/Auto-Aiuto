@@ -19,10 +19,10 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
     juce::ScopedNoDenormals noDenormals;
     const int n=audio.getNumSamples();
     if(audio.getNumChannels()<8 || n==0) return;
-    const float attack=*parameters.getRawParameterValue("attack"), release=*parameters.getRawParameterValue("release");
-    const float floorDb=*parameters.getRawParameterValue("floor"), maxAtt=*parameters.getRawParameterValue("maxatt");
-    const float trim=juce::Decibels::decibelsToGain(*parameters.getRawParameterValue("trim"));
-    const bool enabled=*parameters.getRawParameterValue("enabled")>0.5f;
+    const float attack=parameters.getRawParameterValue("attack")->load(), release=parameters.getRawParameterValue("release")->load();
+    const float floorDb=parameters.getRawParameterValue("floor")->load(), maxAtt=parameters.getRawParameterValue("maxatt")->load();
+    const float trim=juce::Decibels::decibelsToGain(parameters.getRawParameterValue("trim")->load());
+    const bool enabled=parameters.getRawParameterValue("enabled")->load()>0.5f;
     const float a=std::exp(-1.0f/(float(sampleRate)*attack*0.001f));
     const float r=std::exp(-1.0f/(float(sampleRate)*release*0.001f));
     std::array<float,8> activity{}; float sum=0.0f;
