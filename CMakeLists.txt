@@ -8,6 +8,7 @@ FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.
 FetchContent_MakeAvailable(JUCE)
 juce_add_plugin(AUTOAIUTO
     COMPANY_NAME "Fabio Pertile"
+    BUNDLE_ID com.fabiopertile.autoaiuto
     PLUGIN_MANUFACTURER_CODE Fbio
     PLUGIN_CODE Auit
     FORMATS VST3
@@ -17,6 +18,7 @@ juce_add_plugin(AUTOAIUTO
     NEEDS_MIDI_OUTPUT TRUE
     IS_MIDI_EFFECT FALSE
     VST3_CATEGORIES Fx)
+juce_generate_juce_header(AUTOAIUTO)
 target_sources(AUTOAIUTO PRIVATE Source/PluginProcessor.cpp Source/PluginEditor.cpp)
 target_compile_definitions(AUTOAIUTO PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
 target_link_libraries(AUTOAIUTO PRIVATE juce::juce_audio_processors juce::juce_gui_basics PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
