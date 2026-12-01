@@ -19,8 +19,10 @@ jobs:
         with:
           name: AUTO-AIUTO-MIDI-Bridge-mac
           path: build/AUTOAIUTO_MIDI_Bridge
+      - name: Package VST3 bundle
+        run: ditto -c -k --sequesterRsrc --keepParent "build/AUTOAIUTO_artefacts/Release/VST3/AUTO AIUTO.vst3" "AUTO-AIUTO-VST3-mac.zip"
       - name: Upload VST3
         uses: actions/upload-artifact@v4
         with:
           name: AUTO-AIUTO-VST3-mac
-          path: build/AUTOAIUTO_artefacts/Release/VST3/AUTO AIUTO.vst3
+          path: AUTO-AIUTO-VST3-mac.zip
