@@ -97,7 +97,9 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
         weight.setSliderStyle(juce::Slider::LinearVertical);
         weight.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
         weight.setRange(0.0, 200.0, 1.0);
-        weight.setValue(100.0, juce::dontSendNotification);
+        const auto weightId = "weight" + juce::String(i + 1);
+        const float savedWeight = processor.parameters.getRawParameterValue(weightId)->load();
+        weight.setValue(savedWeight, juce::dontSendNotification);
         weight.setColour(juce::Slider::trackColourId, juce::Colour(0xffc28b45));
         weight.setColour(juce::Slider::thumbColourId, juce::Colour(0xfff0c477));
         weight.onValueChange = [this, i]
@@ -111,7 +113,8 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
                 juce::dontSendNotification);
         };
 
-        weightValues[(size_t)i].setText("100%", juce::dontSendNotification);
+        weightValues[(size_t)i].setText(
+            juce::String((int)std::round(savedWeight)) + "%", juce::dontSendNotification);
         weightValues[(size_t)i].setJustificationType(juce::Justification::centred);
         weightValues[(size_t)i].setFont(juce::Font(10.0f));
         weightValues[(size_t)i].setColour(juce::Label::textColourId, juce::Colour(0xffe0b66f));
