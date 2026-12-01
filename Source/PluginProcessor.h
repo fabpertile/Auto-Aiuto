@@ -29,9 +29,10 @@ public:
     std::array<float,8> getActivity() const;
     std::array<float,8> getGainDb() const;
 private:
-    std::array<float,8> envelope{}, gainDb{};
-    std::array<int,8> lastCC{};
+    std::array<float,8> envelope{}, gainDb{}, smoothedGainDb{};
     double sampleRate = 44100.0;
     int bridgeSocket = -1;
+    int samplesUntilNextSend = 0;
+    bool wasEnabled = false;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AutoAiutoAudioProcessor)
 };
