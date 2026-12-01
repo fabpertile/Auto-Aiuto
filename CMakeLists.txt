@@ -33,5 +33,5 @@ if(APPLE)
         ${COREFOUNDATION_FRAMEWORK})
     set_target_properties(AUTOAIUTO_MIDI_Bridge PROPERTIES
         MACOSX_BUNDLE FALSE
-        OUTPUT_NAME "AUTO AIUTO MIDI Bridge")
+        OUTPUT_NAME "AUTOAIUTO_MIDI_Bridge")
 endif()
