@@ -1,0 +1,110 @@
+#include <CoreMIDI/CoreMIDI.h>
+#include <CoreFoundation/CoreFoundation.h>
+#include <arpa/inet.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#include <array>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <thread>
+
+static std::string midiName(MIDIObjectRef object)
+{
+    CFStringRef name = nullptr;
+    if (MIDIObjectGetStringProperty(object, kMIDIPropertyName, &name) != noErr || name == nullptr)
+        return {};
+    char buffer[256]{};
+    const bool ok = CFStringGetCString(name, buffer, sizeof(buffer), kCFStringEncodingUTF8);
+    CFRelease(name);
+    return ok ? std::string(buffer) : std::string{};
+}
+
+int main()
+{
+    MIDIClientRef client = 0;
+    MIDIOutputPortRef output = 0;
+    if (MIDIClientCreate(CFSTR("AUTO AIUTO MIDI Bridge"), nullptr, nullptr, &client) != noErr ||
+        MIDIOutputPortCreate(client, CFSTR("AUTO AIUTO Output"), &output) != noErr)
+    {
+        std::fprintf(stderr, "Could not initialise CoreMIDI.\n");
+        return 1;
+    }
+
+    const int socketFd = ::socket(AF_INET, SOCK_DGRAM, 0);
+    if (socketFd < 0) {
+        std::perror("socket");
+        return 1;
+    }
+
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(49321);
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(socketFd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) < 0) {
+        std::perror("bind UDP 49321");
+        return 1;
+    }
+
+    std::printf("AUTO AIUTO MIDI Bridge is running.\n");
+    std::printf("Waiting for AUTO AIUTO on localhost UDP port 49321.\n");
+
+    MIDIEndpointRef destination = 0;
+    std::array<unsigned char, 12> packet{};
+
+    while (true)
+    {
+        const ssize_t count = recv(socketFd, packet.data(), packet.size(), 0);
+        if (count == 12 && packet[0] == 'A' && packet[1] == 'A' && packet[2] == 'I')
+        {
+            if (packet[3] == '0')
+                continue;
+
+            if (destination == 0)
+            {
+                const ItemCount total = MIDIGetNumberOfDestinations();
+                for (ItemCount i = 0; i < total; ++i)
+                {
+                    const MIDIEndpointRef candidate = MIDIGetDestination(i);
+                    if (midiName(candidate) == "IAC Bus 1")
+                    {
+                        destination = candidate;
+                        std::printf("Connected to IAC Bus 1. Sending eight faders.\n");
+                        break;
+                    }
+                }
+                if (destination == 0)
+                {
+                    static auto lastNotice = std::chrono::steady_clock::now() - std::chrono::seconds(5);
+                    const auto now = std::chrono::steady_clock::now();
+                    if (now - lastNotice > std::chrono::seconds(5)) {
+                        std::printf("IAC Bus 1 not found. Enable it in Audio MIDI Setup.\n");
+                        lastNotice = now;
+                    }
+                    continue;
+                }
+            }
+
+            MIDIPacketList packetList;
+            MIDIPacket* midiPacket = MIDIPacketListInit(&packetList);
+            for (int channel = 0; channel < 8; ++channel)
+            {
+                const Byte message[] = {
+                    static_cast<Byte>(0xB0 | channel),
+                    static_cast<Byte>(7),
+                    static_cast<Byte>(packet[4 + channel] & 0x7F)
+                };
+                midiPacket = MIDIPacketListAdd(&packetList, sizeof(packetList), midiPacket, 0, sizeof(message), message);
+            }
+            if (midiPacket != nullptr)
+                MIDISend(output, destination, &packetList);
+        }
+        else if (count < 0)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+    }
+
+    close(socketFd);
+    return 0;
+}
