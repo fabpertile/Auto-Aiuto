@@ -7,8 +7,12 @@
 
 static juce::AudioProcessorValueTreeState::ParameterLayout makeParams() {
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> p;
-    p.push_back(std::make_unique<juce::AudioParameterFloat>("attack", "Attack", juce::NormalisableRange<float>(1.0f,100.0f,0.1f),10.0f,"ms"));
-    p.push_back(std::make_unique<juce::AudioParameterFloat>("release", "Release", juce::NormalisableRange<float>(50.0f,2000.0f,1.0f),350.0f,"ms"));
+    // Detector ballistics: smooth the measured microphone levels.
+    p.push_back(std::make_unique<juce::AudioParameterFloat>("attack", "Detector Attack", juce::NormalisableRange<float>(1.0f,100.0f,0.1f),10.0f,"ms"));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>("release", "Detector Release", juce::NormalisableRange<float>(50.0f,2000.0f,1.0f),350.0f,"ms"));
+    // Output ballistics: smooth the fader targets after gain-sharing is calculated.
+    p.push_back(std::make_unique<juce::AudioParameterFloat>("gainAttack", "Fader Attack", juce::NormalisableRange<float>(10.0f,500.0f,1.0f),80.0f,"ms"));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>("gainRelease", "Fader Release", juce::NormalisableRange<float>(50.0f,3000.0f,1.0f),600.0f,"ms"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("floor", "Activity threshold", juce::NormalisableRange<float>(-80.0f,-20.0f,0.5f),-55.0f,"dBFS"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("maxatt", "Max attenuation", juce::NormalisableRange<float>(6.0f,40.0f,0.5f),20.0f,"dB"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("trim", "Input trim", juce::NormalisableRange<float>(-12.0f,12.0f,0.1f),0.0f,"dB"));
@@ -22,7 +26,6 @@ AutoAiutoAudioProcessor::AutoAiutoAudioProcessor()
     .withOutput("Audio Pass-through 1-8", juce::AudioChannelSet::discreteChannels(8), true)),
   parameters(*this,nullptr,"AUTOAIUTO",makeParams())
 {
-    lastCC.fill(-1);
 }
 
 bool AutoAiutoAudioProcessor::isBusesLayoutSupported(const BusesLayout& l) const {
@@ -34,7 +37,9 @@ void AutoAiutoAudioProcessor::prepareToPlay(double sr,int) {
     sampleRate=sr;
     envelope.fill(0);
     gainDb.fill(0);
-    lastCC.fill(-1);
+    smoothedGainDb.fill(0);
+    samplesUntilNextSend=0;
+    wasEnabled=false;
 
     if (bridgeSocket >= 0)
         ::close(bridgeSocket);
@@ -65,20 +70,24 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
     if(audio.getNumChannels()<8 || n==0)
         return;
 
-    const float attack=parameters.getRawParameterValue("attack")->load();
-    const float release=parameters.getRawParameterValue("release")->load();
+    const float detectorAttack=parameters.getRawParameterValue("attack")->load();
+    const float detectorRelease=parameters.getRawParameterValue("release")->load();
+    const float faderAttack=parameters.getRawParameterValue("gainAttack")->load();
+    const float faderRelease=parameters.getRawParameterValue("gainRelease")->load();
     const float floorDb=parameters.getRawParameterValue("floor")->load();
     const float maxAtt=parameters.getRawParameterValue("maxatt")->load();
     const float trim=juce::Decibels::decibelsToGain(parameters.getRawParameterValue("trim")->load());
     const bool enabled=parameters.getRawParameterValue("enabled")->load()>0.5f;
 
-    const float a=std::exp(-1.0f/(float(sampleRate)*attack*0.001f));
-    const float r=std::exp(-1.0f/(float(sampleRate)*release*0.001f));
+    const float detectorA=std::exp(-1.0f/(float(sampleRate)*detectorAttack*0.001f));
+    const float detectorR=std::exp(-1.0f/(float(sampleRate)*detectorRelease*0.001f));
+    const float faderA=std::exp(-1.0f/(float(sampleRate)*faderAttack*0.001f));
+    const float faderR=std::exp(-1.0f/(float(sampleRate)*faderRelease*0.001f));
 
     std::array<float,8> activity{};
     float sum=0.0f;
 
-    // Analyse each input channel independently. Audio samples are never modified.
+    // Analyse each pre-fader input independently. Audio samples are never modified.
     for(int c=0;c<8;++c) {
         float peak=0.0f;
         const float* x=audio.getReadPointer(c);
@@ -86,7 +95,7 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
             peak=std::max(peak,std::abs(x[i]*trim));
 
         const float target=peak>juce::Decibels::decibelsToGain(floorDb)?peak:0.0f;
-        const float coeff=target>envelope[(size_t)c]?a:r;
+        const float coeff=target>envelope[(size_t)c]?detectorA:detectorR;
         envelope[(size_t)c]=target+(envelope[(size_t)c]-target)*std::pow(coeff,(float)n);
         activity[(size_t)c]=envelope[(size_t)c];
         sum+=activity[(size_t)c];
@@ -97,30 +106,37 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
         0,0,0,0,0,0,0,0
     };
 
-    // Convert the eight independent gain shares to 7-bit fader values.
+    // Calculate target gain shares, then apply separate asymmetric fader ballistics.
     for(int c=0;c<8;++c) {
         const float share=sum>1.0e-8f?activity[(size_t)c]/sum:0.0f;
-        float db=share>0.0f?juce::Decibels::gainToDecibels(share):-maxAtt;
-        db=juce::jlimit(-maxAtt,0.0f,db+9.0f);
-        gainDb[(size_t)c]=db;
+        float targetDb=share>0.0f?juce::Decibels::gainToDecibels(share):-maxAtt;
+        targetDb=juce::jlimit(-maxAtt,0.0f,targetDb+9.0f);
 
-        const int value=juce::jlimit(0,127,(int)std::round((db+maxAtt)/maxAtt*127.0f));
+        const float coeff=targetDb<smoothedGainDb[(size_t)c]?faderA:faderR;
+        smoothedGainDb[(size_t)c]=targetDb+(smoothedGainDb[(size_t)c]-targetDb)*std::pow(coeff,(float)n);
+        gainDb[(size_t)c]=smoothedGainDb[(size_t)c];
+
+        const int value=juce::jlimit(0,127,(int)std::round((gainDb[(size_t)c]+maxAtt)/maxAtt*127.0f));
         bridgePacket[4+c]=static_cast<unsigned char>(value);
-        if(!enabled)
-            lastCC[(size_t)c]=-1;
-        else if(lastCC[(size_t)c]<0 || std::abs(value-lastCC[(size_t)c])>=1)
-            lastCC[(size_t)c]=value;
     }
 
-    // Send control values to the separate CoreMIDI bridge; never block the audio thread.
+    // Limit the control stream to 30 updates per second. Send a disable packet once
+    // when automation is switched off so the bridge resets its change filter.
     if(bridgeSocket>=0) {
-        sockaddr_in destination{};
-        destination.sin_family=AF_INET;
-        destination.sin_port=htons(49321);
-        destination.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
-        ::sendto(bridgeSocket,bridgePacket,sizeof(bridgePacket),0,
-                 reinterpret_cast<sockaddr*>(&destination),sizeof(destination));
+        const bool shouldSend = enabled ? (samplesUntilNextSend<=0) : wasEnabled;
+        if(shouldSend) {
+            sockaddr_in destination{};
+            destination.sin_family=AF_INET;
+            destination.sin_port=htons(49321);
+            destination.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+            ::sendto(bridgeSocket,bridgePacket,sizeof(bridgePacket),0,
+                     reinterpret_cast<sockaddr*>(&destination),sizeof(destination));
+            samplesUntilNextSend=std::max(1,(int)std::round(sampleRate/30.0));
+        }
     }
+
+    samplesUntilNextSend-=n;
+    wasEnabled=enabled;
 
     // Intentionally no audio writes: the eight-channel signal passes through unchanged.
 }
