@@ -22,6 +22,8 @@ static juce::AudioProcessorValueTreeState::ParameterLayout makeParams() {
         const auto name = "Mic " + juce::String(i + 1) + " Weight";
         p.push_back(std::make_unique<juce::AudioParameterFloat>(
             id, name, juce::NormalisableRange<float>(0.0f,200.0f,1.0f),100.0f,"%"));
+        p.push_back(std::make_unique<juce::AudioParameterBool>(
+            "mute" + juce::String(i + 1), "Mic " + juce::String(i + 1) + " Mute", false));
     }
     p.push_back(std::make_unique<juce::AudioParameterFloat>("trim", "Input trim", juce::NormalisableRange<float>(-12.0f,12.0f,0.1f),0.0f,"dB"));
     p.push_back(std::make_unique<juce::AudioParameterBool>("enabled", "Automation output", false));
@@ -93,6 +95,7 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
     const float faderR=std::exp(-1.0f/(float(sampleRate)*faderRelease*0.001f));
 
     std::array<float,8> activity{};
+    std::array<float,8> weightedActivity{};
     float sum=0.0f;
 
     // Analyse each pre-fader input independently. Audio samples are never modified.
@@ -106,7 +109,12 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
         const float coeff=target>envelope[(size_t)c]?detectorA:detectorR;
         envelope[(size_t)c]=target+(envelope[(size_t)c]-target)*std::pow(coeff,(float)n);
         activity[(size_t)c]=envelope[(size_t)c];
-        sum+=activity[(size_t)c];
+        const auto weightId = "weight" + juce::String(c + 1);
+        const auto muteId = "mute" + juce::String(c + 1);
+        const float weight = parameters.getRawParameterValue(weightId)->load() * 0.01f;
+        const bool muted = parameters.getRawParameterValue(muteId)->load() > 0.5f;
+        weightedActivity[(size_t)c] = muted ? 0.0f : activity[(size_t)c] * weight;
+        sum += weightedActivity[(size_t)c];
     }
 
     unsigned char bridgePacket[12] = {
