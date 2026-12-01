@@ -21,6 +21,32 @@ static std::string midiName(MIDIObjectRef object)
     return ok ? std::string(buffer) : std::string{};
 }
 
+static MIDIEndpointRef findIACBus1()
+{
+    const ItemCount total = MIDIGetNumberOfDestinations();
+    std::printf("Available CoreMIDI destinations (%u):\\n", (unsigned) total);
+    MIDIEndpointRef match = 0;
+
+    for (ItemCount i = 0; i < total; ++i)
+    {
+        const MIDIEndpointRef candidate = MIDIGetDestination(i);
+        const std::string name = midiName(candidate);
+        std::printf("  %u: %s\\n", (unsigned) i + 1, name.empty() ? "(unnamed)" : name.c_str());
+
+        // CoreMIDI commonly exposes an IAC port as "Bus 1", not "IAC Bus 1".
+        if (name == "IAC Bus 1" || name == "Bus 1" ||
+            (name.find("IAC") != std::string::npos && name.find("Bus 1") != std::string::npos))
+            match = candidate;
+    }
+
+    if (match != 0)
+        std::printf("Selected IAC MIDI destination: %s\\n", midiName(match).c_str());
+    else
+        std::printf("No matching IAC Bus 1 destination found. Check that the IAC Driver is online.\\n");
+
+    return match;
+}
+
 int main()
 {
     MIDIClientRef client = 0;
@@ -28,7 +54,7 @@ int main()
     if (MIDIClientCreate(CFSTR("AUTO AIUTO MIDI Bridge"), nullptr, nullptr, &client) != noErr ||
         MIDIOutputPortCreate(client, CFSTR("AUTO AIUTO Output"), &output) != noErr)
     {
-        std::fprintf(stderr, "Could not initialise CoreMIDI.\n");
+        std::fprintf(stderr, "Could not initialise CoreMIDI.\\n");
         return 1;
     }
 
@@ -47,13 +73,14 @@ int main()
         return 1;
     }
 
-    std::printf("AUTO AIUTO MIDI Bridge is running.\n");
-    std::printf("Waiting for AUTO AIUTO on localhost UDP port 49321.\n");
+    std::printf("AUTO AIUTO MIDI Bridge is running.\\n");
+    std::printf("Waiting for AUTO AIUTO on localhost UDP port 49321.\\n");
+    MIDIEndpointRef destination = findIACBus1();
 
-    MIDIEndpointRef destination = 0;
     std::array<unsigned char, 12> packet{};
     std::array<int, 8> lastValues{};
     lastValues.fill(-1);
+    auto lastNotice = std::chrono::steady_clock::now() - std::chrono::seconds(5);
 
     while (true)
     {
@@ -67,27 +94,15 @@ int main()
 
             if (destination == 0)
             {
-                const ItemCount total = MIDIGetNumberOfDestinations();
-                for (ItemCount i = 0; i < total; ++i)
-                {
-                    const MIDIEndpointRef candidate = MIDIGetDestination(i);
-                    if (midiName(candidate) == "IAC Bus 1")
-                    {
-                        destination = candidate;
-                        std::printf("Connected to IAC Bus 1. Sending eight faders.\n");
-                        break;
-                    }
-                }
+                destination = findIACBus1();
                 if (destination == 0)
                 {
-                    static auto lastNotice = std::chrono::steady_clock::now() - std::chrono::seconds(5);
                     const auto now = std::chrono::steady_clock::now();
-                    if (now - lastNotice > std::chrono::seconds(5)) {
-                        std::printf("IAC Bus 1 not found. Enable it in Audio MIDI Setup.\n");
+                    if (now - lastNotice > std::chrono::seconds(10))
                         lastNotice = now;
-                    }
                     continue;
                 }
+                std::printf("Connected to IAC MIDI output. Sending eight faders.\\n");
             }
 
             MIDIPacketList packetList;
