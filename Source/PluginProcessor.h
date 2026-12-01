@@ -1,13 +1,14 @@
 #pragma once
 #include <JuceHeader.h>
 #include <array>
+#include <cstdint>
 
 class AutoAiutoAudioProcessor : public juce::AudioProcessor {
 public:
     AutoAiutoAudioProcessor();
-    ~AutoAiutoAudioProcessor() override = default;
+    ~AutoAiutoAudioProcessor() override;
     void prepareToPlay(double, int) override;
-    void releaseResources() override {}
+    void releaseResources() override;
     bool isBusesLayoutSupported(const BusesLayout&) const override;
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     juce::AudioProcessorEditor* createEditor() override;
@@ -31,5 +32,6 @@ private:
     std::array<float,8> envelope{}, gainDb{};
     std::array<int,8> lastCC{};
     double sampleRate = 44100.0;
+    int bridgeSocket = -1;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AutoAiutoAudioProcessor)
 };
