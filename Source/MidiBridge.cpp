@@ -24,7 +24,7 @@ static std::string midiName(MIDIObjectRef object)
 int main()
 {
     MIDIClientRef client = 0;
-    MIDIOutputPortRef output = 0;
+    MIDIPortRef output = 0;
     if (MIDIClientCreate(CFSTR("AUTO AIUTO MIDI Bridge"), nullptr, nullptr, &client) != noErr ||
         MIDIOutputPortCreate(client, CFSTR("AUTO AIUTO Output"), &output) != noErr)
     {
