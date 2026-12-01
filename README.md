@@ -23,3 +23,17 @@ This is the first code scaffold, not a finished automixer and not yet proven to 
 
 ## Build
 GitHub Actions builds the macOS VST3 using the JUCE 8.0.6 tag. Download the `AUTO-AIUTO-VST3-mac` artifact from the Actions run. The expected install location is `~/Library/Audio/Plug-Ins/VST3/`.
+
+
+## MIDI bridge (current development build)
+
+The VST3 analysis plug-in sends its eight calculated fader values over localhost UDP to the separate `AUTOAIUTO_MIDI_Bridge` companion process. The bridge uses CoreMIDI to send CC7 on MIDI channels 1–8 to the macOS IAC destination named `IAC Bus 1`.
+
+- Enable **IAC Driver → Device is online** in Audio MIDI Setup.
+- In Nuendo, use the separate Generic Remote assigned to **IAC Bus 1**.
+- Its eight fader controls should be CC7 on MIDI channels 1–8, assigned to the intended eight microphone track volume controls.
+- Start the MIDI bridge before enabling **SEND AUTOMATION MIDI** in the plug-in.
+- The bridge listens only on localhost UDP port 49321 and sends MIDI only to IAC Bus 1.
+- This is a development/test path. It has not yet been verified in a live Nuendo session, and it does not itself guarantee native automation recording; Nuendo must still be in WRITE for the target tracks.
+
+The companion bridge is built as a separate executable artifact by GitHub Actions. It is not an audio processor and does not record, pass through, or alter audio.
