@@ -117,9 +117,28 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
         weightValues[(size_t)i].setFont(juce::Font(10.0f));
         weightValues[(size_t)i].setColour(juce::Label::textColourId, juce::Colour(0xffe0b66f));
         addAndMakeVisible(weightValues[(size_t)i]);
+
+        auto& mute = muteButtons[(size_t)i];
+        mute.setButtonText("MUTE");
+        mute.setClickingTogglesState(true);
+        const auto muteId = "mute" + juce::String(i + 1);
+        const bool savedMute = processor.parameters.getRawParameterValue(muteId)->load() > 0.5f;
+        mute.setToggleState(savedMute, juce::dontSendNotification);
+        mute.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff303840));
+        mute.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xffa83d43));
+        mute.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffd8dee4));
+        mute.setColour(juce::TextButton::textColourOnId, juce::Colour(0xffffffff));
+        mute.onClick = [this, i]
+        {
+            const auto id = "mute" + juce::String(i + 1);
+            if (auto* parameter = processor.parameters.getParameter(id))
+                parameter->setValueNotifyingHost(
+                    muteButtons[(size_t)i].getToggleState() ? 1.0f : 0.0f);
+        };
+        addAndMakeVisible(mute);
     }
 
-    setSize(960, 500);
+    setSize(960, 540);
     startTimerHz(15);
 }
 
@@ -133,7 +152,7 @@ void AutoAiutoAudioProcessorEditor::paint(juce::Graphics& g)
     g.setColour(juce::Colour(0xff9da7b1));
     g.drawText("8-CHANNEL AUTOMATION GENERATOR  /  FABIO PERTILE", 26, 49, 500, 20, juce::Justification::left);
     g.drawText("MIC WEIGHT: 100% = NEUTRAL  •  200% = DOUBLE PRIORITY  •  0% = EXCLUDED",
-               26, 474, 700, 18, juce::Justification::left);
+               26, 512, 700, 18, juce::Justification::left);
 }
 
 void AutoAiutoAudioProcessorEditor::resized()
@@ -156,6 +175,7 @@ void AutoAiutoAudioProcessorEditor::resized()
         meters[(size_t)i].setBounds(x + 8, 302, 34, 150);
         weights[(size_t)i].setBounds(x + 48, 302, 34, 150);
         weightValues[(size_t)i].setBounds(x + 42, 451, 46, 18);
+        muteButtons[(size_t)i].setBounds(x + 3, 474, 88, 26);
     }
 }
 
