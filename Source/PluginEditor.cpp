@@ -1,5 +1,40 @@
 #include "PluginEditor.h"
 
+void AutoAiutoLevelMeter::paint(juce::Graphics& g)
+{
+    auto bounds = getLocalBounds().toFloat();
+    g.setColour(juce::Colour(0xff0b0e11));
+    g.fillRoundedRectangle(bounds, 4.0f);
+
+    auto inner = bounds.reduced(4.0f, 5.0f);
+    const float db = level > 0.000001f ? juce::Decibels::gainToDecibels(level) : -60.0f;
+    const float proportion = juce::jlimit(0.0f, 1.0f, (db + 60.0f) / 60.0f);
+    const float filledHeight = inner.getHeight() * proportion;
+    auto active = inner.withTop(inner.getBottom() - filledHeight);
+
+    // Segmented meter with a conventional green / amber / red level progression.
+    const int segments = 30;
+    const float gap = 2.0f;
+    const float segmentHeight = (inner.getHeight() - gap * (segments - 1)) / segments;
+    for (int i = 0; i < segments; ++i)
+    {
+        const float y = inner.getBottom() - (i + 1) * segmentHeight - i * gap;
+        const float segmentCentre = (inner.getBottom() - (y + segmentHeight * 0.5f));
+        if (segmentCentre > filledHeight)
+            continue;
+
+        const float segmentDb = -60.0f + (segmentCentre / inner.getHeight()) * 60.0f;
+        juce::Colour colour = segmentDb > -6.0f ? juce::Colour(0xffe05252)
+                              : segmentDb > -18.0f ? juce::Colour(0xffe3b34b)
+                              : juce::Colour(0xff58b978);
+        g.setColour(colour);
+        g.fillRoundedRectangle(inner.getX(), y, inner.getWidth(), segmentHeight, 1.5f);
+    }
+
+    g.setColour(juce::Colour(0xff59636d));
+    g.drawRoundedRectangle(bounds, 4.0f, 1.0f);
+}
+
 AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProcessor& p)
     : AudioProcessorEditor(&p), processor(p)
 {
@@ -52,13 +87,38 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
     {
         names[(size_t)i].setText("MIC " + juce::String(i + 1), juce::dontSendNotification);
         names[(size_t)i].setJustificationType(juce::Justification::centred);
+        names[(size_t)i].setFont(juce::Font(11.0f, juce::Font::bold));
         addAndMakeVisible(names[(size_t)i]);
 
-        meters[(size_t)i] = std::make_unique<juce::ProgressBar>(meterValues[(size_t)i]);
-        addAndMakeVisible(*meters[(size_t)i]);
+        addAndMakeVisible(meters[(size_t)i]);
+
+        auto& weight = weights[(size_t)i];
+        addAndMakeVisible(weight);
+        weight.setSliderStyle(juce::Slider::LinearVertical);
+        weight.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+        weight.setRange(0.0, 200.0, 1.0);
+        weight.setValue(100.0, juce::dontSendNotification);
+        weight.setColour(juce::Slider::trackColourId, juce::Colour(0xffc28b45));
+        weight.setColour(juce::Slider::thumbColourId, juce::Colour(0xfff0c477));
+        weight.onValueChange = [this, i]
+        {
+            const auto id = "weight" + juce::String(i + 1);
+            if (auto* parameter = processor.parameters.getParameter(id))
+                parameter->setValueNotifyingHost(
+                    parameter->convertTo0to1((float)weights[(size_t)i].getValue()));
+            weightValues[(size_t)i].setText(
+                juce::String((int)std::round(weights[(size_t)i].getValue())) + "%",
+                juce::dontSendNotification);
+        };
+
+        weightValues[(size_t)i].setText("100%", juce::dontSendNotification);
+        weightValues[(size_t)i].setJustificationType(juce::Justification::centred);
+        weightValues[(size_t)i].setFont(juce::Font(10.0f));
+        weightValues[(size_t)i].setColour(juce::Label::textColourId, juce::Colour(0xffe0b66f));
+        addAndMakeVisible(weightValues[(size_t)i]);
     }
 
-    setSize(900, 470);
+    setSize(960, 500);
     startTimerHz(15);
 }
 
@@ -71,26 +131,30 @@ void AutoAiutoAudioProcessorEditor::paint(juce::Graphics& g)
     g.setFont(12);
     g.setColour(juce::Colour(0xff9da7b1));
     g.drawText("8-CHANNEL AUTOMATION GENERATOR  /  FABIO PERTILE", 26, 49, 500, 20, juce::Justification::left);
-    g.drawText("INPUT ANALYSIS ONLY  •  NO AUDIO PROCESSING", 26, 445, 450, 18, juce::Justification::left);
+    g.drawText("MIC WEIGHT: 100% = NEUTRAL  •  200% = DOUBLE PRIORITY  •  0% = EXCLUDED",
+               26, 474, 700, 18, juce::Justification::left);
 }
 
 void AutoAiutoAudioProcessorEditor::resized()
 {
     for (int i = 0; i < 6; ++i)
     {
-        const int x = 18 + i * 147;
-        controlLabels[(size_t)i].setBounds(x, 76, 136, 20);
-        controls[(size_t)i].setBounds(x + 3, 96, 130, 135);
+        const int x = 18 + i * 155;
+        controlLabels[(size_t)i].setBounds(x, 76, 144, 20);
+        controls[(size_t)i].setBounds(x + 3, 96, 138, 135);
     }
 
     output.setBounds(26, 245, 240, 30);
 
+    // Eight matching meter / weight pairs. The weight fader is immediately
+    // to the right of its microphone's live vertical level meter.
     for (int i = 0; i < 8; ++i)
     {
-        const int x = 22 + i * 109;
-        names[(size_t)i].setBounds(x, 326, 98, 22);
-        if (meters[(size_t)i] != nullptr)
-            meters[(size_t)i]->setBounds(x + 3, 350, 92, 25);
+        const int x = 25 + i * 116;
+        names[(size_t)i].setBounds(x, 278, 100, 20);
+        meters[(size_t)i].setBounds(x + 8, 302, 34, 150);
+        weights[(size_t)i].setBounds(x + 48, 302, 34, 150);
+        weightValues[(size_t)i].setBounds(x + 42, 451, 46, 18);
     }
 }
 
@@ -98,6 +162,5 @@ void AutoAiutoAudioProcessorEditor::timerCallback()
 {
     const auto activity = processor.getActivity();
     for (int i = 0; i < 8; ++i)
-        meterValues[(size_t)i] = juce::jlimit(0.0, 1.0, (double)activity[(size_t)i]);
-    repaint();
+        meters[(size_t)i].setLevel(activity[(size_t)i]);
 }
