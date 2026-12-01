@@ -17,14 +17,17 @@ static juce::AudioProcessorValueTreeState::ParameterLayout makeParams() {
 }
 
 AutoAiutoAudioProcessor::AutoAiutoAudioProcessor()
-: AudioProcessor(BusesProperties().withInput("Microphones 1-8", juce::AudioChannelSet::discreteChannels(8), true)),
+: AudioProcessor(BusesProperties()
+    .withInput("Microphones 1-8", juce::AudioChannelSet::discreteChannels(8), true)
+    .withOutput("Audio Pass-through 1-8", juce::AudioChannelSet::discreteChannels(8), true)),
   parameters(*this,nullptr,"AUTOAIUTO",makeParams())
 {
     lastCC.fill(-1);
 }
 
 bool AutoAiutoAudioProcessor::isBusesLayoutSupported(const BusesLayout& l) const {
-    return l.getMainInputChannelSet().size()==8 && l.getMainOutputChannelSet().isDisabled();
+    return l.getMainInputChannelSet().size()==8 &&
+           l.getMainOutputChannelSet().size()==8;
 }
 
 void AutoAiutoAudioProcessor::prepareToPlay(double sr,int) {
@@ -75,7 +78,7 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
     std::array<float,8> activity{};
     float sum=0.0f;
 
-    // Analyse each of the eight input channels independently.
+    // Analyse each input channel independently. Audio samples are never modified.
     for(int c=0;c<8;++c) {
         float peak=0.0f;
         const float* x=audio.getReadPointer(c);
@@ -103,14 +106,13 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
 
         const int value=juce::jlimit(0,127,(int)std::round((db+maxAtt)/maxAtt*127.0f));
         bridgePacket[4+c]=static_cast<unsigned char>(value);
-
-        if(enabled && (lastCC[(size_t)c]<0 || std::abs(value-lastCC[(size_t)c])>=1))
-            lastCC[(size_t)c]=value;
         if(!enabled)
             lastCC[(size_t)c]=-1;
+        else if(lastCC[(size_t)c]<0 || std::abs(value-lastCC[(size_t)c])>=1)
+            lastCC[(size_t)c]=value;
     }
 
-    // Non-blocking localhost message to the separate CoreMIDI bridge.
+    // Send control values to the separate CoreMIDI bridge; never block the audio thread.
     if(bridgeSocket>=0) {
         sockaddr_in destination{};
         destination.sin_family=AF_INET;
@@ -120,7 +122,7 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
                  reinterpret_cast<sockaddr*>(&destination),sizeof(destination));
     }
 
-    audio.clear(); // Analysis-only: no audio is passed through or recorded.
+    // Intentionally no audio writes: the eight-channel signal passes through unchanged.
 }
 
 std::array<float,8> AutoAiutoAudioProcessor::getActivity() const { return envelope; }
