@@ -15,6 +15,14 @@ static juce::AudioProcessorValueTreeState::ParameterLayout makeParams() {
     p.push_back(std::make_unique<juce::AudioParameterFloat>("gainRelease", "Fader Release", juce::NormalisableRange<float>(50.0f,3000.0f,1.0f),600.0f,"ms"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("floor", "Activity threshold", juce::NormalisableRange<float>(-80.0f,-20.0f,0.5f),-55.0f,"dBFS"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("maxatt", "Max attenuation", juce::NormalisableRange<float>(6.0f,40.0f,0.5f),20.0f,"dB"));
+    // Per-microphone preference: 100% is neutral, 200% doubles the channel's
+    // contribution to the gain-sharing calculation, and 0% excludes it.
+    for (int i = 0; i < 8; ++i) {
+        const auto id = "weight" + juce::String(i + 1);
+        const auto name = "Mic " + juce::String(i + 1) + " Weight";
+        p.push_back(std::make_unique<juce::AudioParameterFloat>(
+            id, name, juce::NormalisableRange<float>(0.0f,200.0f,1.0f),100.0f,"%"));
+    }
     p.push_back(std::make_unique<juce::AudioParameterFloat>("trim", "Input trim", juce::NormalisableRange<float>(-12.0f,12.0f,0.1f),0.0f,"dB"));
     p.push_back(std::make_unique<juce::AudioParameterBool>("enabled", "Automation output", false));
     return {p.begin(),p.end()};
@@ -108,7 +116,7 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
 
     // Calculate target gain shares, then apply separate asymmetric fader ballistics.
     for(int c=0;c<8;++c) {
-        const float share=sum>1.0e-8f?activity[(size_t)c]/sum:0.0f;
+        const float share=sum>1.0e-8f?weightedActivity[(size_t)c]/sum:0.0f;
         float targetDb=share>0.0f?juce::Decibels::gainToDecibels(share):-maxAtt;
         targetDb=juce::jlimit(-maxAtt,0.0f,targetDb+9.0f);
 
