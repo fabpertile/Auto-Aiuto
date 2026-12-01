@@ -15,59 +15,133 @@ static juce::AudioProcessorValueTreeState::ParameterLayout makeParams() {
     p.push_back(std::make_unique<juce::AudioParameterBool>("enabled", "Automation output", false));
     return {p.begin(),p.end()};
 }
+
 AutoAiutoAudioProcessor::AutoAiutoAudioProcessor()
-: AudioProcessor(BusesProperties().withInput("Microphones 1-8", juce::AudioChannelSet::discreteChannels(8), true)), parameters(*this,nullptr,"AUTOAIUTO",makeParams()) { lastCC.fill(-1); }
-bool AutoAiutoAudioProcessor::isBusesLayoutSupported(const BusesLayout& l) const { return l.getMainInputChannelSet().size()==8 && l.getMainOutputChannelSet().isDisabled(); }
+: AudioProcessor(BusesProperties().withInput("Microphones 1-8", juce::AudioChannelSet::discreteChannels(8), true)),
+  parameters(*this,nullptr,"AUTOAIUTO",makeParams())
+{
+    lastCC.fill(-1);
+}
+
+bool AutoAiutoAudioProcessor::isBusesLayoutSupported(const BusesLayout& l) const {
+    return l.getMainInputChannelSet().size()==8 && l.getMainOutputChannelSet().isDisabled();
+}
+
 void AutoAiutoAudioProcessor::prepareToPlay(double sr,int) {
-    sampleRate=sr; envelope.fill(0); gainDb.fill(0); lastCC.fill(-1);
-    if (bridgeSocket >= 0) ::close(bridgeSocket);
+    sampleRate=sr;
+    envelope.fill(0);
+    gainDb.fill(0);
+    lastCC.fill(-1);
+
+    if (bridgeSocket >= 0)
+        ::close(bridgeSocket);
+
     bridgeSocket = ::socket(AF_INET, SOCK_DGRAM, 0);
     if (bridgeSocket >= 0) {
         const int flags = fcntl(bridgeSocket, F_GETFL, 0);
         fcntl(bridgeSocket, F_SETFL, flags | O_NONBLOCK);
     }
 }
-AutoAiutoAudioProcessor::~AutoAiutoAudioProcessor() { releaseResources(); }
-void AutoAiutoAudioProcessor::releaseResources() {
-    if (bridgeSocket >= 0) { ::close(bridgeSocket); bridgeSocket = -1; }
+
+AutoAiutoAudioProcessor::~AutoAiutoAudioProcessor() {
+    releaseResources();
 }
+
+void AutoAiutoAudioProcessor::releaseResources() {
+    if (bridgeSocket >= 0) {
+        ::close(bridgeSocket);
+        bridgeSocket = -1;
+    }
+}
+
 void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce::MidiBuffer& midi) {
     juce::ignoreUnused(midi);
     juce::ScopedNoDenormals noDenormals;
+
     const int n=audio.getNumSamples();
-    if(audio.getNumChannels()<8 || n==0) return;
-    const float attack=parameters.getRawParameterValue("attack")->load(), release=parameters.getRawParameterValue("release")->load();
-    const float floorDb=parameters.getRawParameterValue("floor")->load(), maxAtt=parameters.getRawParameterValue("maxatt")->load();
+    if(audio.getNumChannels()<8 || n==0)
+        return;
+
+    const float attack=parameters.getRawParameterValue("attack")->load();
+    const float release=parameters.getRawParameterValue("release")->load();
+    const float floorDb=parameters.getRawParameterValue("floor")->load();
+    const float maxAtt=parameters.getRawParameterValue("maxatt")->load();
     const float trim=juce::Decibels::decibelsToGain(parameters.getRawParameterValue("trim")->load());
     const bool enabled=parameters.getRawParameterValue("enabled")->load()>0.5f;
+
     const float a=std::exp(-1.0f/(float(sampleRate)*attack*0.001f));
     const float r=std::exp(-1.0f/(float(sampleRate)*release*0.001f));
-    std::array<float,8> activity{}; float sum=0.0f;
-    unsigned char bridgePacket[12] = { 'A', 'A', 'I', enabled ? '1' : '0' };
-    for(int c=0;c<8;++c){
+
+    std::array<float,8> activity{};
+    float sum=0.0f;
+
+    // Analyse each of the eight input channels independently.
+    for(int c=0;c<8;++c) {
+        float peak=0.0f;
+        const float* x=audio.getReadPointer(c);
+        for(int i=0;i<n;++i)
+            peak=std::max(peak,std::abs(x[i]*trim));
+
+        const float target=peak>juce::Decibels::decibelsToGain(floorDb)?peak:0.0f;
+        const float coeff=target>envelope[(size_t)c]?a:r;
+        envelope[(size_t)c]=target+(envelope[(size_t)c]-target)*std::pow(coeff,(float)n);
+        activity[(size_t)c]=envelope[(size_t)c];
+        sum+=activity[(size_t)c];
+    }
+
+    unsigned char bridgePacket[12] = {
+        0x41, 0x41, 0x49, static_cast<unsigned char>(enabled ? '1' : '0'),
+        0,0,0,0,0,0,0,0
+    };
+
+    // Convert the eight independent gain shares to 7-bit fader values.
+    for(int c=0;c<8;++c) {
         const float share=sum>1.0e-8f?activity[(size_t)c]/sum:0.0f;
         float db=share>0.0f?juce::Decibels::gainToDecibels(share):-maxAtt;
         db=juce::jlimit(-maxAtt,0.0f,db+9.0f);
         gainDb[(size_t)c]=db;
+
         const int value=juce::jlimit(0,127,(int)std::round((db+maxAtt)/maxAtt*127.0f));
-        bridgePacket[4+c] = static_cast<unsigned char>(value);
+        bridgePacket[4+c]=static_cast<unsigned char>(value);
+
         if(enabled && (lastCC[(size_t)c]<0 || std::abs(value-lastCC[(size_t)c])>=1))
             lastCC[(size_t)c]=value;
-        if(!enabled) lastCC[(size_t)c]=-1;
+        if(!enabled)
+            lastCC[(size_t)c]=-1;
     }
-    if (bridgeSocket >= 0) {
+
+    // Non-blocking localhost message to the separate CoreMIDI bridge.
+    if(bridgeSocket>=0) {
         sockaddr_in destination{};
-        destination.sin_family = AF_INET;
-        destination.sin_port = htons(49321);
-        destination.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        ::sendto(bridgeSocket, bridgePacket, sizeof(bridgePacket), 0,
-                 reinterpret_cast<sockaddr*>(&destination), sizeof(destination));
+        destination.sin_family=AF_INET;
+        destination.sin_port=htons(49321);
+        destination.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+        ::sendto(bridgeSocket,bridgePacket,sizeof(bridgePacket),0,
+                 reinterpret_cast<sockaddr*>(&destination),sizeof(destination));
     }
+
     audio.clear(); // Analysis-only: no audio is passed through or recorded.
 }
+
 std::array<float,8> AutoAiutoAudioProcessor::getActivity() const { return envelope; }
 std::array<float,8> AutoAiutoAudioProcessor::getGainDb() const { return gainDb; }
-void AutoAiutoAudioProcessor::getStateInformation(juce::MemoryBlock& d){ auto s=parameters.copyState(); std::unique_ptr<juce::XmlElement> x(s.createXml()); copyXmlToBinary(*x,d); }
-void AutoAiutoAudioProcessor::setStateInformation(const void* d,int size){ std::unique_ptr<juce::XmlElement> x(getXmlFromBinary(d,size)); if(x && x->hasTagName(parameters.state.getType())) parameters.replaceState(juce::ValueTree::fromXml(*x)); }
-juce::AudioProcessorEditor* AutoAiutoAudioProcessor::createEditor() { return new AutoAiutoAudioProcessorEditor(*this); }
-juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter(){ return new AutoAiutoAudioProcessor(); }
+
+void AutoAiutoAudioProcessor::getStateInformation(juce::MemoryBlock& d) {
+    auto s=parameters.copyState();
+    std::unique_ptr<juce::XmlElement> x(s.createXml());
+    copyXmlToBinary(*x,d);
+}
+
+void AutoAiutoAudioProcessor::setStateInformation(const void* d,int size) {
+    std::unique_ptr<juce::XmlElement> x(getXmlFromBinary(d,size));
+    if(x && x->hasTagName(parameters.state.getType()))
+        parameters.replaceState(juce::ValueTree::fromXml(*x));
+}
+
+juce::AudioProcessorEditor* AutoAiutoAudioProcessor::createEditor() {
+    return new AutoAiutoAudioProcessorEditor(*this);
+}
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() {
+    return new AutoAiutoAudioProcessor();
+}
