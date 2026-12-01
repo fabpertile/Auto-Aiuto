@@ -26,5 +26,6 @@ private:
     std::array<AutoAiutoLevelMeter,8> meters;
     std::array<juce::Slider,8> weights;
     std::array<juce::Label,8> weightValues;
+    std::array<juce::TextButton,8> muteButtons;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AutoAiutoAudioProcessorEditor)
 };
