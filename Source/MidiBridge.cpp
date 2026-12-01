@@ -60,8 +60,10 @@ int main()
         const ssize_t count = recv(socketFd, packet.data(), packet.size(), 0);
         if (count == 12 && packet[0] == 'A' && packet[1] == 'A' && packet[2] == 'I')
         {
-            if (packet[3] == '0')
+            if (packet[3] == '0') {
+                lastValues.fill(-1);
                 continue;
+            }
 
             if (destination == 0)
             {
