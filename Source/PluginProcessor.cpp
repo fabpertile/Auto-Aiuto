@@ -32,6 +32,7 @@ void AutoAiutoAudioProcessor::releaseResources() {
     if (bridgeSocket >= 0) { ::close(bridgeSocket); bridgeSocket = -1; }
 }
 void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce::MidiBuffer& midi) {
+    juce::ignoreUnused(midi);
     juce::ScopedNoDenormals noDenormals;
     const int n=audio.getNumSamples();
     if(audio.getNumChannels()<8 || n==0) return;
@@ -50,10 +51,8 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
         gainDb[(size_t)c]=db;
         const int value=juce::jlimit(0,127,(int)std::round((db+maxAtt)/maxAtt*127.0f));
         bridgePacket[4+c] = static_cast<unsigned char>(value);
-        if(enabled && (lastCC[(size_t)c]<0 || std::abs(value-lastCC[(size_t)c])>=1)){
-            midi.addEvent(juce::MidiMessage::controllerEvent(c+1,7,value),0);
+        if(enabled && (lastCC[(size_t)c]<0 || std::abs(value-lastCC[(size_t)c])>=1))
             lastCC[(size_t)c]=value;
-        }
         if(!enabled) lastCC[(size_t)c]=-1;
     }
     if (bridgeSocket >= 0) {
