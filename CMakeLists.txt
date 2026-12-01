@@ -22,3 +22,16 @@ juce_generate_juce_header(AUTOAIUTO)
 target_sources(AUTOAIUTO PRIVATE Source/PluginProcessor.cpp Source/PluginEditor.cpp)
 target_compile_definitions(AUTOAIUTO PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
 target_link_libraries(AUTOAIUTO PRIVATE juce::juce_audio_processors juce::juce_gui_basics PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+
+# Companion process: forwards localhost fader data to the macOS CoreMIDI IAC Bus.
+if(APPLE)
+    add_executable(AUTOAIUTO_MIDI_Bridge Source/MidiBridge.cpp)
+    find_library(COREMIDI_FRAMEWORK CoreMIDI REQUIRED)
+    find_library(COREFOUNDATION_FRAMEWORK CoreFoundation REQUIRED)
+    target_link_libraries(AUTOAIUTO_MIDI_Bridge PRIVATE
+        ${COREMIDI_FRAMEWORK}
+        ${COREFOUNDATION_FRAMEWORK})
+    set_target_properties(AUTOAIUTO_MIDI_Bridge PROPERTIES
+        MACOSX_BUNDLE FALSE
+        OUTPUT_NAME "AUTO AIUTO MIDI Bridge")
+endif()
