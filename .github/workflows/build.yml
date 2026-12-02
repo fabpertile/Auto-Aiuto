@@ -14,6 +14,13 @@ jobs:
         run: |
           cmake --build build --config Release --target AUTOAIUTO_VST3
           cmake --build build --config Release --target AUTOAIUTO_MIDI_Bridge
+      - name: Package menu bar companion app
+        run: bash scripts/package-menubar-app.sh
+      - name: Upload menu bar companion app
+        uses: actions/upload-artifact@v4
+        with:
+          name: AUTO-AIUTO-MenuBar-App-mac
+          path: build/AUTO-AIUTO-Bridge-mac.zip
       - name: Upload MIDI bridge
         uses: actions/upload-artifact@v4
         with:
