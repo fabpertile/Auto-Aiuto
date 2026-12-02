@@ -30,6 +30,7 @@ public:
     std::array<float,8> getGainDb() const;
 private:
     std::array<float,8> envelope{}, gainDb{}, smoothedGainDb{};
+    std::array<int64_t,8> holdRemainingSamples{};
     double sampleRate = 44100.0;
     int bridgeSocket = -1;
     int samplesUntilNextSend = 0;
