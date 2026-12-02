@@ -14,7 +14,7 @@ fi
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
-xcrun swiftc -O -framework Cocoa -framework CoreMIDI -framework ServiceManagement \
+xcrun swiftc -parse-as-library -O -framework Cocoa -framework CoreMIDI -framework ServiceManagement \
   "$ROOT/MenuBar/AUTOAIUTOBridgeApp.swift" \
   -o "$APP/Contents/MacOS/AUTOAIUTOBridge"
 
