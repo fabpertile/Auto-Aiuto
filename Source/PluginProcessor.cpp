@@ -143,68 +143,89 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
         0,0,0,0,0,0,0,0
     };
 
-    // Calculate target gain shares, then apply separate asymmetric fader ballistics.
-    // On the first enabled block, synchronise the faders to the live balance.
-    // The smoother starts at 0 dB, so applying Hold before this sync would send
-    // eight maximum MIDI values when automation is first switched on.
-    const bool justEnabled = enabled && !wasEnabled;
-    for(int c=0;c<8;++c) {
+    // Calculate every target first so we can tell whether a DIFFERENT
+    // microphone is opening. An active mic must not close just because its
+    // own level dips during a breath; it yields only when another mic opens.
+    std::array<float,8> targetDbByChannel{};
+    std::array<bool,8> opening{};
+    for (int c=0;c<8;++c)
+    {
         const float share=sum>1.0e-8f?weightedActivity[(size_t)c]/sum:0.0f;
-        // Every microphone contributes in proportion to its measured signal
-        // strength. There is no activity gate or minimum signal threshold.
-        float targetDb = share > 0.0f
+        float targetDb=share>0.0f
             ? juce::Decibels::gainToDecibels(share) : -maxAtt;
-        // Do not add a fixed make-up offset here: it pushes stronger shares
-        // against the 0 dB ceiling and compresses the audible difference between
-        // microphone weights. The weighted share itself defines the relative fader.
-        targetDb=juce::jlimit(-maxAtt,0.0f,targetDb);
+        targetDbByChannel[(size_t)c]=juce::jlimit(-maxAtt,0.0f,targetDb);
+        opening[(size_t)c]=!broadlyShared &&
+            targetDbByChannel[(size_t)c]>smoothedGainDb[(size_t)c];
+    }
 
+    // On the first enabled block, synchronise conservatively. Never open a
+    // fader merely because automation has just been enabled.
+    const bool justEnabled=enabled && !wasEnabled;
+    for(int c=0;c<8;++c) {
         const size_t channel=(size_t)c;
+        const float targetDb=targetDbByChannel[channel];
         const float currentDb=smoothedGainDb[channel];
+        bool anotherFaderOpening=false;
+        for (int other=0;other<8;++other)
+            if (other!=c && opening[(size_t)other])
+                anotherFaderOpening=true;
+
         if (justEnabled)
         {
-            // Start at the more attenuated of the current position and live target.
-            // Enabling automation must never open a fader just because the current
-            // room/noise balance happens to imply a higher relative share.
             smoothedGainDb[channel]=std::min(currentDb,targetDb);
             holdRemainingSamples[channel]=0;
             holdActive[channel]=false;
+            yielding[channel]=false;
         }
-        else if (targetDb >= currentDb)
+        else if (targetDb>=currentDb)
         {
-            // Upward movement means reducing attenuation. Permit that only when
-            // one or two microphones clearly dominate the shared activity.
-            // When activity is broadly distributed, assume it is room tone/noise:
-            // do not open any fader. This is a hard hold, not a slow recovery.
+            // This microphone is opening. It is not yielding to another mic.
             holdRemainingSamples[channel]=0;
             holdActive[channel]=false;
+            yielding[channel]=false;
             if (!broadlyShared)
                 smoothedGainDb[channel]=targetDb+(currentDb-targetDb)*std::pow(attackCoeff,(float)n);
         }
         else
         {
-            // When a share falls, hold the previous fader position briefly.
-            if (!holdActive[channel])
+            // A falling level on its own is not a reason to attenuate an active
+            // microphone. Another channel must begin opening first. Once that
+            // happens, Hold and Decay govern how this microphone yields.
+            if (anotherFaderOpening)
+                yielding[channel]=true;
+
+            if (sum<=1.0e-12f)
             {
-                holdRemainingSamples[channel]=static_cast<int64_t>(std::llround(sampleRate*holdMs*0.001));
-                holdActive[channel]=true;
+                // When the entire array is inactive, Release returns all faders
+                // to their resting attenuation. A breath on one mic is not this.
+                holdRemainingSamples[channel]=0;
+                holdActive[channel]=false;
+                yielding[channel]=false;
+                smoothedGainDb[channel]=targetDb+(currentDb-targetDb)*std::pow(releaseCoeff,(float)n);
             }
-            if (holdRemainingSamples[channel] > 0)
+            else if (yielding[channel])
             {
-                holdRemainingSamples[channel]=std::max<int64_t>(0,holdRemainingSamples[channel]-n);
+                if (!holdActive[channel])
+                {
+                    holdRemainingSamples[channel]=static_cast<int64_t>(std::llround(sampleRate*holdMs*0.001));
+                    holdActive[channel]=true;
+                }
+                if (holdRemainingSamples[channel]>0)
+                    holdRemainingSamples[channel]=std::max<int64_t>(0,holdRemainingSamples[channel]-n);
+                else
+                    smoothedGainDb[channel]=targetDb+(currentDb-targetDb)*std::pow(decayCoeff,(float)n);
             }
             else
             {
-                // A completely absent/muted/zero-weight input returns to its
-                // resting level with Release. A live mic losing share uses Decay.
-                const bool noInput = weightedActivity[channel] <= 1.0e-12f;
-                const float coeff = noInput ? releaseCoeff : decayCoeff;
-                smoothedGainDb[channel]=targetDb+(currentDb-targetDb)*std::pow(coeff,(float)n);
+                // No other microphone has taken over: preserve this fader,
+                // including through short pauses and breaths.
+                holdRemainingSamples[channel]=0;
+                holdActive[channel]=false;
             }
         }
         gainDb[channel]=smoothedGainDb[channel];
 
-        const int value=juce::jlimit(0,127,(int)std::round((gainDb[(size_t)c]+maxAtt)/maxAtt*127.0f));
+        const int value=juce::jlimit(0,127,(int)std::round((gainDb[channel]+maxAtt)/maxAtt*127.0f));
         bridgePacket[4+c]=static_cast<unsigned char>(value);
     }
 
