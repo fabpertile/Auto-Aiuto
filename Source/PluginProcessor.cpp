@@ -9,10 +9,10 @@ static juce::AudioProcessorValueTreeState::ParameterLayout makeParams() {
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> p;
     // Detector ballistics: smooth the measured microphone levels.
     p.push_back(std::make_unique<juce::AudioParameterFloat>("attack", "Detector Attack", juce::NormalisableRange<float>(1.0f,100.0f,0.1f),10.0f,"ms"));
-    p.push_back(std::make_unique<juce::AudioParameterFloat>("release", "Detector Release", juce::NormalisableRange<float>(50.0f,2000.0f,1.0f),350.0f,"ms"));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>("release", "Detector Release", juce::NormalisableRange<float>(1.0f,2000.0f,1.0f),350.0f,"ms"));
     // Output ballistics: smooth the fader targets after gain-sharing is calculated.
-    p.push_back(std::make_unique<juce::AudioParameterFloat>("gainAttack", "Fader Attack", juce::NormalisableRange<float>(10.0f,500.0f,1.0f),80.0f,"ms"));
-    p.push_back(std::make_unique<juce::AudioParameterFloat>("gainRelease", "Fader Release", juce::NormalisableRange<float>(50.0f,3000.0f,1.0f),600.0f,"ms"));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>("gainAttack", "Fader Attack", juce::NormalisableRange<float>(1.0f,500.0f,1.0f),80.0f,"ms"));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>("gainRelease", "Fader Release", juce::NormalisableRange<float>(1.0f,3000.0f,1.0f),600.0f,"ms"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("floor", "Activity threshold", juce::NormalisableRange<float>(-80.0f,-20.0f,0.5f),-55.0f,"dBFS"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("maxatt", "Max attenuation", juce::NormalisableRange<float>(6.0f,40.0f,0.5f),20.0f,"dB"));
     // Per-microphone preference: 100% is neutral, 200% doubles the channel's
