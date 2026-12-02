@@ -96,6 +96,7 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
 
     std::array<float,8> activity{};
     std::array<float,8> weightedActivity{};
+    std::array<bool,8> soloEligible{};
     float sum=0.0f;
 
     // Analyse each pre-fader input independently. Audio samples are never modified.
@@ -115,7 +116,25 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
         const bool muted = parameters.getRawParameterValue(muteId)->load() > 0.5f;
         weightedActivity[(size_t)c] = muted ? 0.0f : activity[(size_t)c] * weight;
         sum += weightedActivity[(size_t)c];
+
+        // Nuendo's pre-fader sends honour Solo and Mute. A sole live input
+        // therefore identifies the soloed/only-active microphone. Use a
+        // separate low presence threshold so quiet speech is not mistaken
+        // for silence by the user-adjustable gain-sharing activity threshold.
+        constexpr float soloPresenceThreshold = 0.0001f; // -80 dBFS
+        soloEligible[(size_t)c] = !muted && weight > 0.0f && peak > soloPresenceThreshold;
     }
+
+    int soleInput = -1;
+    int presentInputs = 0;
+    for (int c = 0; c < 8; ++c) {
+        if (soloEligible[(size_t)c]) {
+            soleInput = c;
+            ++presentInputs;
+        }
+    }
+    if (presentInputs != 1)
+        soleInput = -1;
 
     unsigned char bridgePacket[12] = {
         0x41, 0x41, 0x49, static_cast<unsigned char>(enabled ? '1' : '0'),
@@ -125,7 +144,13 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
     // Calculate target gain shares, then apply separate asymmetric fader ballistics.
     for(int c=0;c<8;++c) {
         const float share=sum>1.0e-8f?weightedActivity[(size_t)c]/sum:0.0f;
-        float targetDb=share>0.0f?juce::Decibels::gainToDecibels(share):-maxAtt;
+        // If Nuendo's pre-fader routing leaves exactly one microphone live,
+        // treat it as soloed: it receives the entire gain share even when
+        // its voice is below the normal activity threshold. All others are
+        // driven to maximum attenuation.
+        float targetDb = soleInput >= 0
+            ? (c == soleInput ? 0.0f : -maxAtt)
+            : (share > 0.0f ? juce::Decibels::gainToDecibels(share) : -maxAtt);
         // Do not add a fixed make-up offset here: it pushes stronger shares
         // against the 0 dB ceiling and compresses the audible difference between
         // microphone weights. The weighted share itself defines the relative fader.
