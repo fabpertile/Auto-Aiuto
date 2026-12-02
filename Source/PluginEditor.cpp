@@ -81,6 +81,22 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
             parameter->setValueNotifyingHost(output.getToggleState() ? 1.0f : 0.0f);
     };
 
+    addAndMakeVisible(resetWeights);
+    resetWeights.setButtonText("RESET ALL WEIGHTS");
+    resetWeights.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff39434d));
+    resetWeights.setColour(juce::TextButton::textColourOffId, juce::Colour(0xfff0c477));
+    resetWeights.onClick = [this]
+    {
+        for (int i = 0; i < 8; ++i)
+        {
+            const auto id = "weight" + juce::String(i + 1);
+            if (auto* parameter = processor.parameters.getParameter(id))
+                parameter->setValueNotifyingHost(parameter->convertTo0to1(100.0f));
+            weights[(size_t)i].setValue(100.0, juce::dontSendNotification);
+            weightValues[(size_t)i].setText("100%", juce::dontSendNotification);
+        }
+    };
+
     for (int i = 0; i < 8; ++i)
     {
         names[(size_t)i].setText("MIC " + juce::String(i + 1), juce::dontSendNotification);
