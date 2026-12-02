@@ -17,11 +17,12 @@ AUTO AIUTO manages and shares **attenuation**. It is not an upward-gain or make-
 
 - A microphone that clearly dominates the shared activity can have its attenuation reduced quickly using Attack.
 - Less-dominant microphones are attenuated according to their relative share.
-- When activity is broadly distributed across three or more effective microphones, it is treated as shared room tone/noise. In that condition, faders are **not allowed to move upward** (towards 0 dB). They may stay where they are or move down to apply more attenuation.
-- With no input activity, targets move towards the configured maximum attenuation.
+- When activity is broadly distributed across three or more effective microphones, it is treated as shared room tone/noise. In that condition, faders are **not allowed to move upward** (towards 0 dB).
+- An active microphone does not become more attenuated simply because its own level dips between words or during a breath. It holds its current fader position until another microphone begins opening and takes over; only then do Hold and Decay govern how it yields.
+- Release governs the return to maximum attenuation when the entire microphone array has no meaningful input activity.
 - There is no Activity Threshold control or fixed make-up gain offset.
 
-The five timing/range controls are Attack, Hold, Decay, Release, and Max Attenuation. Attack governs permitted upward movement when one or two microphones dominate. Hold and Decay govern a microphone losing share while signal remains; Release governs a microphone with no meaningful input. Max Attenuation sets the lower fader limit.
+The five timing/range controls are Attack, Hold, Decay, Release, and Max Attenuation. Attack governs permitted upward movement when one or two microphones dominate. Hold and Decay govern how an active microphone yields after another microphone begins opening. Release governs the return to resting attenuation when the whole array is inactive. Max Attenuation sets the lower fader limit.
 
 Each microphone also has an independent Weight control (0–200%, 100% neutral) and Mute control. Weight changes that microphone's contribution to the gain-sharing calculation. Mute excludes it from that calculation; it does not mute the audio signal. Reset All Weights restores all eight weights to 100%.
 
