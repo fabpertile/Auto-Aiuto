@@ -128,6 +128,10 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
     };
 
     // Calculate target gain shares, then apply separate asymmetric fader ballistics.
+    // On the first enabled block, synchronise the faders to the live balance.
+    // The smoother starts at 0 dB, so applying Hold before this sync would send
+    // eight maximum MIDI values when automation is first switched on.
+    const bool justEnabled = enabled && !wasEnabled;
     for(int c=0;c<8;++c) {
         const float share=sum>1.0e-8f?weightedActivity[(size_t)c]/sum:0.0f;
         // Every microphone contributes in proportion to its measured signal
@@ -141,7 +145,15 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
 
         const size_t channel=(size_t)c;
         const float currentDb=smoothedGainDb[channel];
-        if (targetDb >= currentDb)
+        if (justEnabled)
+        {
+            // Start from the real signal balance, never from the initial 0 dB
+            // placeholder. Normal ballistics begin on the following block.
+            smoothedGainDb[channel]=targetDb;
+            holdRemainingSamples[channel]=0;
+            holdActive[channel]=false;
+        }
+        else if (targetDb >= currentDb)
         {
             // A rising share moves the fader up using Attack and cancels Hold.
             holdRemainingSamples[channel]=0;
