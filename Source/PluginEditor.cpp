@@ -37,15 +37,15 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
     : AudioProcessorEditor(&p), processor(p)
 {
     const juce::String ids[] = {
-        "gainAttack", "gainRelease", "maxatt"
+        "gainAttack", "hold", "decay", "gainRelease", "maxatt"
     };
     const juce::String labels[] = {
-        "FADER ATTACK", "FADER RELEASE", "MAX ATTENUATION"
+        "ATTACK", "HOLD", "DECAY", "RELEASE", "MAX ATTENUATION"
     };
-    const double mins[] = { 1, 1, 6 };
-    const double maxs[] = { 500, 3000, 40 };
+    const double mins[] = { 1, 0, 1, 1, 6 };
+    const double maxs[] = { 1000, 2000, 3000, 5000, 40 };
 
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 5; ++i)
     {
         auto& label = controlLabels[(size_t)i];
         label.setText(labels[i], juce::dontSendNotification);
@@ -61,7 +61,7 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
         slider.setRange(mins[i], maxs[i]);
         slider.setValue(processor.parameters.getRawParameterValue(ids[i])->load(), juce::dontSendNotification);
         slider.setNumDecimalPlacesToDisplay(0);
-        slider.setTextValueSuffix(i == 2 ? " dB" : " ms");
+        slider.setTextValueSuffix(i == 4 ? " dB" : " ms");
         slider.onValueChange = [this, i, ids]
         {
             if (auto* parameter = processor.parameters.getParameter(ids[i]))
@@ -171,11 +171,11 @@ void AutoAiutoAudioProcessorEditor::paint(juce::Graphics& g)
 
 void AutoAiutoAudioProcessorEditor::resized()
 {
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 5; ++i)
     {
-        const int x = 28 + i * 300;
-        controlLabels[(size_t)i].setBounds(x, 76, 260, 20);
-        controls[(size_t)i].setBounds(x + 8, 96, 240, 135);
+        const int x = 18 + i * 188;
+        controlLabels[(size_t)i].setBounds(x, 76, 174, 20);
+        controls[(size_t)i].setBounds(x + 4, 96, 166, 135);
     }
 
     output.setBounds(26, 245, 240, 30);
