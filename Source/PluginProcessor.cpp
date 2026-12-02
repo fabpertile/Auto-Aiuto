@@ -7,9 +7,12 @@
 
 static juce::AudioProcessorValueTreeState::ParameterLayout makeParams() {
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> p;
-    // Shared response controls: these govern detector smoothing and fader movement.
-    p.push_back(std::make_unique<juce::AudioParameterFloat>("gainAttack", "Fader Attack", juce::NormalisableRange<float>(1.0f,500.0f,1.0f),80.0f,"ms"));
-    p.push_back(std::make_unique<juce::AudioParameterFloat>("gainRelease", "Fader Release", juce::NormalisableRange<float>(1.0f,3000.0f,1.0f),600.0f,"ms"));
+    // Four-stage fader ballistics. Existing Attack/Release IDs are retained
+    // so previously saved settings remain associated with those controls.
+    p.push_back(std::make_unique<juce::AudioParameterFloat>("gainAttack", "Attack", juce::NormalisableRange<float>(1.0f,1000.0f,1.0f),80.0f,"ms"));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>("hold", "Hold", juce::NormalisableRange<float>(0.0f,2000.0f,1.0f),150.0f,"ms"));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>("decay", "Decay", juce::NormalisableRange<float>(1.0f,3000.0f,1.0f),350.0f,"ms"));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>("gainRelease", "Release", juce::NormalisableRange<float>(1.0f,5000.0f,1.0f),800.0f,"ms"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("maxatt", "Max attenuation", juce::NormalisableRange<float>(6.0f,40.0f,0.5f),20.0f,"dB"));
     // Per-microphone preference: 100% is neutral, 200% doubles the channel's
     // contribution to the gain-sharing calculation, and 0% excludes it.
@@ -76,14 +79,21 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
     if(audio.getNumChannels()<8 || n==0)
         return;
 
-    const float faderAttack=parameters.getRawParameterValue("gainAttack")->load();
-    const float faderRelease=parameters.getRawParameterValue("gainRelease")->load();
+    const float attackMs=parameters.getRawParameterValue("gainAttack")->load();
+    const float holdMs=parameters.getRawParameterValue("hold")->load();
+    const float decayMs=parameters.getRawParameterValue("decay")->load();
+    const float releaseMs=parameters.getRawParameterValue("gainRelease")->load();
     const float maxAtt=parameters.getRawParameterValue("maxatt")->load();
     const float trim=juce::Decibels::decibelsToGain(parameters.getRawParameterValue("trim")->load());
     const bool enabled=parameters.getRawParameterValue("enabled")->load()>0.5f;
 
-    const float faderA=std::exp(-1.0f/(float(sampleRate)*faderAttack*0.001f));
-    const float faderR=std::exp(-1.0f/(float(sampleRate)*faderRelease*0.001f));
+    const auto coefficientForMs = [this](float ms)
+    {
+        return std::exp(-1.0f/(float(sampleRate)*ms*0.001f));
+    };
+    const float attackCoeff=coefficientForMs(attackMs);
+    const float decayCoeff=coefficientForMs(decayMs);
+    const float releaseCoeff=coefficientForMs(releaseMs);
 
     std::array<float,8> activity{};
     std::array<float,8> weightedActivity{};
@@ -96,10 +106,10 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
         for(int i=0;i<n;++i)
             peak=std::max(peak,std::abs(x[i]*trim));
 
-        const float target=peak;
-        const float coeff=target>envelope[(size_t)c]?faderA:faderR;
-        envelope[(size_t)c]=target+(envelope[(size_t)c]-target)*std::pow(coeff,(float)n);
-        activity[(size_t)c]=envelope[(size_t)c];
+        // Use the measured block peak directly. Fader ballistics do not
+        // smooth or gate the detector, so gain share follows signal strength.
+        envelope[(size_t)c]=peak;
+        activity[(size_t)c]=peak;
         const auto weightId = "weight" + juce::String(c + 1);
         const auto muteId = "mute" + juce::String(c + 1);
         const float weight = parameters.getRawParameterValue(weightId)->load() * 0.01f;
@@ -127,9 +137,33 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
         // microphone weights. The weighted share itself defines the relative fader.
         targetDb=juce::jlimit(-maxAtt,0.0f,targetDb);
 
-        const float coeff=targetDb<smoothedGainDb[(size_t)c]?faderA:faderR;
-        smoothedGainDb[(size_t)c]=targetDb+(smoothedGainDb[(size_t)c]-targetDb)*std::pow(coeff,(float)n);
-        gainDb[(size_t)c]=smoothedGainDb[(size_t)c];
+        const size_t channel=(size_t)c;
+        const float currentDb=smoothedGainDb[channel];
+        if (targetDb >= currentDb)
+        {
+            // A rising share moves the fader up using Attack and cancels Hold.
+            holdRemainingSamples[channel]=0;
+            smoothedGainDb[channel]=targetDb+(currentDb-targetDb)*std::pow(attackCoeff,(float)n);
+        }
+        else
+        {
+            // When a share falls, hold the previous fader position briefly.
+            if (holdRemainingSamples[channel] <= 0)
+                holdRemainingSamples[channel]=static_cast<int64_t>(std::llround(sampleRate*holdMs*0.001));
+            if (holdRemainingSamples[channel] > 0)
+            {
+                holdRemainingSamples[channel]=std::max<int64_t>(0,holdRemainingSamples[channel]-n);
+            }
+            else
+            {
+                // A completely absent/muted/zero-weight input returns to its
+                // resting level with Release. A live mic losing share uses Decay.
+                const bool noInput = weightedActivity[channel] <= 1.0e-12f;
+                const float coeff = noInput ? releaseCoeff : decayCoeff;
+                smoothedGainDb[channel]=targetDb+(currentDb-targetDb)*std::pow(coeff,(float)n);
+            }
+        }
+        gainDb[channel]=smoothedGainDb[channel];
 
         const int value=juce::jlimit(0,127,(int)std::round((gainDb[(size_t)c]+maxAtt)/maxAtt*127.0f));
         bridgePacket[4+c]=static_cast<unsigned char>(value);
