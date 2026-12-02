@@ -6,34 +6,39 @@
 **Format:** macOS universal VST3
 
 ## Design intent
-AUTO AIUTO analyses eight microphone feeds and generates independent control data for Nuendo's eight native track volume automation lanes. It does **not** record audio, mix audio, or process the audible signal. The analysis inputs must be sourced pre-fader/pre-automation so generated fader moves cannot alter detector readings.
 
-## Prototype currently in this repository
-- Eight-channel discrete audio input bus; no audio output bus.
-- Envelope-based activity measurement and a preliminary gain-sharing calculation.
-- Provisional MIDI CC output: CC 20–27 on MIDI channel 1.
-- MIDI output is disabled by default; enable it using **SEND AUTOMATION MIDI**.
-- Attack, release, threshold and maximum attenuation controls.
-- Dark interface with eight activity meters.
+AUTO AIUTO analyses eight independent, pre-fader microphone feeds and generates control data for eight corresponding Nuendo track volume automation lanes. It does **not** record audio, mix audio, or process the audible signal. The plug-in leaves the audio buffer untouched; its audio inputs are analysis-only.
 
-## Not yet production-ready
-This is the first code scaffold, not a finished automixer and not yet proven to write Nuendo automation. The gain law and ballistics need refinement and tests. The CC-to-Nuendo fader mapping must be calibrated in Nuendo 15, including the correct routing from a VST3 MIDI output to the control surface/MIDI Remote automation workflow. Host acceptance of an eight-channel input-only VST3 that emits MIDI must also be verified. Do not arm this on a live session until the mapping and safe-state behaviour have been tested.
+The analysis feeds must be independent and pre-fader/pre-automation so generated fader movements cannot alter detector readings.
 
-**EUCON is not implemented.** Its suitability for a third-party virtual surface remains a separate investigation. Mackie Control and a standalone MIDI/IAC bridge are alternative integration routes.
+## Gain-sharing philosophy
+
+AUTO AIUTO manages and shares **attenuation**. It is not an upward-gain or make-up-gain processor.
+
+- A microphone that clearly dominates the shared activity can have its attenuation reduced quickly using Attack.
+- Less-dominant microphones are attenuated according to their relative share.
+- When activity is broadly distributed across three or more effective microphones, it is treated as shared room tone/noise. In that condition, faders are **not allowed to move upward** (towards 0 dB). They may stay where they are or move down to apply more attenuation.
+- With no input activity, targets move towards the configured maximum attenuation.
+- There is no Activity Threshold control or fixed make-up gain offset.
+
+The five timing/range controls are Attack, Hold, Decay, Release, and Max Attenuation. Attack governs permitted upward movement when one or two microphones dominate. Hold and Decay govern a microphone losing share while signal remains; Release governs a microphone with no meaningful input. Max Attenuation sets the lower fader limit.
+
+Each microphone also has an independent Weight control (0–200%, 100% neutral) and Mute control. Weight changes that microphone's contribution to the gain-sharing calculation. Mute excludes it from that calculation; it does not mute the audio signal. Reset All Weights restores all eight weights to 100%.
+
+## Nuendo control path
+
+The VST3 analyses the eight channels and sends eight fader values over localhost UDP to the separate `AUTOAIUTO_MIDI_Bridge` companion process. The bridge uses CoreMIDI to send CC7 on MIDI channels 1–8 to the macOS IAC destination `IAC Bus 1`.
+
+1. Enable **IAC Driver → Device is online** in Audio MIDI Setup.
+2. In Nuendo, assign the separate Generic Remote to **IAC Bus 1**.
+3. Map the eight CC7 controls (MIDI channels 1–8) to the intended microphone track volume controls.
+4. Start the bridge before enabling **TRANSMIT AUTOMATION TO HOST** in the plug-in.
+5. Put the intended Nuendo microphone tracks into WRITE to record native volume automation; use READ to play it back.
+
+The bridge listens on localhost UDP port 49321 and sends MIDI to the IAC destination. It does not record or alter audio. This is a development/test integration path; EUCON is not implemented.
 
 ## Build
-GitHub Actions builds the macOS VST3 using the JUCE 8.0.6 tag. Download the `AUTO-AIUTO-VST3-mac` artifact from the Actions run. The expected install location is `~/Library/Audio/Plug-Ins/VST3/`.
 
+GitHub Actions builds the macOS universal VST3 and companion MIDI bridge using JUCE 8.0.6. Download the `AUTO-AIUTO-VST3-mac` and `AUTO-AIUTO-MIDI-Bridge-mac` artifacts from the same successful Actions run.
 
-## MIDI bridge (current development build)
-
-The VST3 analysis plug-in sends its eight calculated fader values over localhost UDP to the separate `AUTOAIUTO_MIDI_Bridge` companion process. The bridge uses CoreMIDI to send CC7 on MIDI channels 1–8 to the macOS IAC destination named `IAC Bus 1`.
-
-- Enable **IAC Driver → Device is online** in Audio MIDI Setup.
-- In Nuendo, use the separate Generic Remote assigned to **IAC Bus 1**.
-- Its eight fader controls should be CC7 on MIDI channels 1–8, assigned to the intended eight microphone track volume controls.
-- Start the MIDI bridge before enabling **SEND AUTOMATION MIDI** in the plug-in.
-- The bridge listens only on localhost UDP port 49321 and sends MIDI only to IAC Bus 1.
-- This is a development/test path. It has not yet been verified in a live Nuendo session, and it does not itself guarantee native automation recording; Nuendo must still be in WRITE for the target tracks.
-
-The companion bridge is built as a separate executable artifact by GitHub Actions. It is not an audio processor and does not record, pass through, or alter audio.
+The configured macOS deployment target is 10.15, which includes Ventura 13 as a deployment target, but the compiled build still requires testing in the target Nuendo/macOS environment before production use.
