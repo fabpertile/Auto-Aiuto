@@ -7,10 +7,7 @@
 
 static juce::AudioProcessorValueTreeState::ParameterLayout makeParams() {
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> p;
-    // Detector ballistics: smooth the measured microphone levels.
-    p.push_back(std::make_unique<juce::AudioParameterFloat>("attack", "Detector Attack", juce::NormalisableRange<float>(1.0f,100.0f,0.1f),10.0f,"ms"));
-    p.push_back(std::make_unique<juce::AudioParameterFloat>("release", "Detector Release", juce::NormalisableRange<float>(1.0f,2000.0f,1.0f),350.0f,"ms"));
-    // Output ballistics: smooth the fader targets after gain-sharing is calculated.
+    // Shared response controls: these govern detector smoothing and fader movement.
     p.push_back(std::make_unique<juce::AudioParameterFloat>("gainAttack", "Fader Attack", juce::NormalisableRange<float>(1.0f,500.0f,1.0f),80.0f,"ms"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("gainRelease", "Fader Release", juce::NormalisableRange<float>(1.0f,3000.0f,1.0f),600.0f,"ms"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("floor", "Activity threshold", juce::NormalisableRange<float>(-80.0f,-20.0f,0.5f),-55.0f,"dBFS"));
@@ -80,8 +77,6 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
     if(audio.getNumChannels()<8 || n==0)
         return;
 
-    const float detectorAttack=parameters.getRawParameterValue("attack")->load();
-    const float detectorRelease=parameters.getRawParameterValue("release")->load();
     const float faderAttack=parameters.getRawParameterValue("gainAttack")->load();
     const float faderRelease=parameters.getRawParameterValue("gainRelease")->load();
     const float floorDb=parameters.getRawParameterValue("floor")->load();
@@ -89,8 +84,6 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
     const float trim=juce::Decibels::decibelsToGain(parameters.getRawParameterValue("trim")->load());
     const bool enabled=parameters.getRawParameterValue("enabled")->load()>0.5f;
 
-    const float detectorA=std::exp(-1.0f/(float(sampleRate)*detectorAttack*0.001f));
-    const float detectorR=std::exp(-1.0f/(float(sampleRate)*detectorRelease*0.001f));
     const float faderA=std::exp(-1.0f/(float(sampleRate)*faderAttack*0.001f));
     const float faderR=std::exp(-1.0f/(float(sampleRate)*faderRelease*0.001f));
 
@@ -107,7 +100,7 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
             peak=std::max(peak,std::abs(x[i]*trim));
 
         const float target=peak>juce::Decibels::decibelsToGain(floorDb)?peak:0.0f;
-        const float coeff=target>envelope[(size_t)c]?detectorA:detectorR;
+        const float coeff=target>envelope[(size_t)c]?faderA:faderR;
         envelope[(size_t)c]=target+(envelope[(size_t)c]-target)*std::pow(coeff,(float)n);
         activity[(size_t)c]=envelope[(size_t)c];
         const auto weightId = "weight" + juce::String(c + 1);
