@@ -13,6 +13,7 @@ static juce::AudioProcessorValueTreeState::ParameterLayout makeParams() {
     p.push_back(std::make_unique<juce::AudioParameterFloat>("hold", "Hold", juce::NormalisableRange<float>(0.0f,2000.0f,1.0f),150.0f,"ms"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("decay", "Decay", juce::NormalisableRange<float>(1.0f,3000.0f,1.0f),350.0f,"ms"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("gainRelease", "Release", juce::NormalisableRange<float>(1.0f,5000.0f,1.0f),800.0f,"ms"));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>("floorRecovery", "Floor recovery", juce::NormalisableRange<float>(1.0f,10000.0f,1.0f),1500.0f,"ms"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("maxatt", "Max attenuation", juce::NormalisableRange<float>(6.0f,40.0f,0.5f),20.0f,"dB"));
     // Per-microphone preference: 100% is neutral, 200% doubles the channel's
     // contribution to the gain-sharing calculation, and 0% excludes it.
@@ -25,7 +26,7 @@ static juce::AudioProcessorValueTreeState::ParameterLayout makeParams() {
             "mute" + juce::String(i + 1), "Mic " + juce::String(i + 1) + " Mute", false));
     }
     p.push_back(std::make_unique<juce::AudioParameterFloat>("trim", "Input trim", juce::NormalisableRange<float>(-12.0f,12.0f,0.1f),0.0f,"dB"));
-    p.push_back(std::make_unique<juce::AudioParameterBool>("enabled", "Automation output", false));
+    p.push_back(std::make_unique<juce::AudioParameterBool>("enabled", "Transmit automation to host", false));
     return {p.begin(),p.end()};
 }
 
@@ -85,6 +86,7 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
     const float holdMs=parameters.getRawParameterValue("hold")->load();
     const float decayMs=parameters.getRawParameterValue("decay")->load();
     const float releaseMs=parameters.getRawParameterValue("gainRelease")->load();
+    const float floorRecoveryMs=parameters.getRawParameterValue("floorRecovery")->load();
     const float maxAtt=parameters.getRawParameterValue("maxatt")->load();
     const float trim=juce::Decibels::decibelsToGain(parameters.getRawParameterValue("trim")->load());
     const bool enabled=parameters.getRawParameterValue("enabled")->load()>0.5f;
@@ -96,6 +98,7 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
     const float attackCoeff=coefficientForMs(attackMs);
     const float decayCoeff=coefficientForMs(decayMs);
     const float releaseCoeff=coefficientForMs(releaseMs);
+    const float floorRecoveryCoeff=coefficientForMs(floorRecoveryMs);
 
     std::array<float,8> activity{};
     std::array<float,8> weightedActivity{};
@@ -121,6 +124,22 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
 
 
     }
+
+    // Estimate how broadly the gain share is distributed. A value near 1 means
+    // one microphone dominates; a value near 8 means all eight contribute
+    // similarly. Broadly shared room tone uses the slower Floor Recovery time.
+    float shareConcentration=0.0f;
+    if (sum > 1.0e-8f)
+    {
+        for (int c=0;c<8;++c)
+        {
+            const float share=weightedActivity[(size_t)c]/sum;
+            shareConcentration += share*share;
+        }
+    }
+    const float effectiveMicCount = shareConcentration > 1.0e-8f
+        ? 1.0f/shareConcentration : 0.0f;
+    const bool broadlyShared = effectiveMicCount >= 3.0f;
 
     unsigned char bridgePacket[12] = {
         0x41, 0x41, 0x49, static_cast<unsigned char>(enabled ? '1' : '0'),
@@ -155,10 +174,13 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
         }
         else if (targetDb >= currentDb)
         {
-            // A rising share moves the fader up using Attack and cancels Hold.
+            // When gain is spread across three or more effective microphones,
+            // treat it as the shared noise floor and recover slowly. When one
+            // or two microphones dominate, retain the normal fast speech Attack.
             holdRemainingSamples[channel]=0;
             holdActive[channel]=false;
-            smoothedGainDb[channel]=targetDb+(currentDb-targetDb)*std::pow(attackCoeff,(float)n);
+            const float riseCoeff = broadlyShared ? floorRecoveryCoeff : attackCoeff;
+            smoothedGainDb[channel]=targetDb+(currentDb-targetDb)*std::pow(riseCoeff,(float)n);
         }
         else
         {
