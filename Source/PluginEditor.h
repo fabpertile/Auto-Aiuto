@@ -22,6 +22,7 @@ private:
     std::array<juce::Slider,6> controls;
     std::array<juce::Label,6> controlLabels;
     juce::ToggleButton output;
+    juce::TextButton resetWeights;
     std::array<juce::Label,8> names;
     std::array<AutoAiutoLevelMeter,8> meters;
     std::array<juce::Slider,8> weights;
