@@ -13,7 +13,6 @@ static juce::AudioProcessorValueTreeState::ParameterLayout makeParams() {
     p.push_back(std::make_unique<juce::AudioParameterFloat>("hold", "Hold", juce::NormalisableRange<float>(0.0f,2000.0f,1.0f),150.0f,"ms"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("decay", "Decay", juce::NormalisableRange<float>(1.0f,3000.0f,1.0f),350.0f,"ms"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("gainRelease", "Release", juce::NormalisableRange<float>(1.0f,5000.0f,1.0f),800.0f,"ms"));
-    p.push_back(std::make_unique<juce::AudioParameterFloat>("floorRecovery", "Floor recovery", juce::NormalisableRange<float>(1.0f,10000.0f,1.0f),1500.0f,"ms"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("maxatt", "Max attenuation", juce::NormalisableRange<float>(6.0f,40.0f,0.5f),20.0f,"dB"));
     // Per-microphone preference: 100% is neutral, 200% doubles the channel's
     // contribution to the gain-sharing calculation, and 0% excludes it.
@@ -86,7 +85,6 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
     const float holdMs=parameters.getRawParameterValue("hold")->load();
     const float decayMs=parameters.getRawParameterValue("decay")->load();
     const float releaseMs=parameters.getRawParameterValue("gainRelease")->load();
-    const float floorRecoveryMs=parameters.getRawParameterValue("floorRecovery")->load();
     const float maxAtt=parameters.getRawParameterValue("maxatt")->load();
     const float trim=juce::Decibels::decibelsToGain(parameters.getRawParameterValue("trim")->load());
     const bool enabled=parameters.getRawParameterValue("enabled")->load()>0.5f;
@@ -98,7 +96,6 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
     const float attackCoeff=coefficientForMs(attackMs);
     const float decayCoeff=coefficientForMs(decayMs);
     const float releaseCoeff=coefficientForMs(releaseMs);
-    const float floorRecoveryCoeff=coefficientForMs(floorRecoveryMs);
 
     std::array<float,8> activity{};
     std::array<float,8> weightedActivity{};
@@ -125,9 +122,9 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
 
     }
 
-    // Estimate how broadly the gain share is distributed. A value near 1 means
-    // one microphone dominates; a value near 8 means all eight contribute
-    // similarly. Broadly shared room tone uses the slower Floor Recovery time.
+    // Estimate how broadly the total gain share is distributed. A value near 1
+    // means one microphone dominates; a value near 8 means all eight contribute
+    // similarly. Broadly shared activity is treated as room tone/noise, not speech.
     float shareConcentration=0.0f;
     if (sum > 1.0e-8f)
     {
@@ -166,21 +163,23 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
         const float currentDb=smoothedGainDb[channel];
         if (justEnabled)
         {
-            // Start from the real signal balance, never from the initial 0 dB
-            // placeholder. Normal ballistics begin on the following block.
-            smoothedGainDb[channel]=targetDb;
+            // Start at the more attenuated of the current position and live target.
+            // Enabling automation must never open a fader just because the current
+            // room/noise balance happens to imply a higher relative share.
+            smoothedGainDb[channel]=std::min(currentDb,targetDb);
             holdRemainingSamples[channel]=0;
             holdActive[channel]=false;
         }
         else if (targetDb >= currentDb)
         {
-            // When gain is spread across three or more effective microphones,
-            // treat it as the shared noise floor and recover slowly. When one
-            // or two microphones dominate, retain the normal fast speech Attack.
+            // Upward movement means reducing attenuation. Permit that only when
+            // one or two microphones clearly dominate the shared activity.
+            // When activity is broadly distributed, assume it is room tone/noise:
+            // do not open any fader. This is a hard hold, not a slow recovery.
             holdRemainingSamples[channel]=0;
             holdActive[channel]=false;
-            const float riseCoeff = broadlyShared ? floorRecoveryCoeff : attackCoeff;
-            smoothedGainDb[channel]=targetDb+(currentDb-targetDb)*std::pow(riseCoeff,(float)n);
+            if (!broadlyShared)
+                smoothedGainDb[channel]=targetDb+(currentDb-targetDb)*std::pow(attackCoeff,(float)n);
         }
         else
         {
