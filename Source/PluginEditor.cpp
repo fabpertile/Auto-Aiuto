@@ -44,7 +44,6 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
     };
     const double mins[] = { 1, 1, -80, 6 };
     const double maxs[] = { 500, 3000, -20, 40 };
-    const double defaults[] = { 80, 600, -55, 20 };
 
     for (int i = 0; i < 4; ++i)
     {
@@ -60,7 +59,7 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
         slider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
         slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 76, 19);
         slider.setRange(mins[i], maxs[i]);
-        slider.setValue(defaults[i]);
+        slider.setValue(processor.parameters.getRawParameterValue(ids[i])->load(), juce::dontSendNotification);
         slider.setNumDecimalPlacesToDisplay(0);
         slider.setTextValueSuffix(i == 2 ? " dBFS" : i == 3 ? " dB" : " ms");
         slider.onValueChange = [this, i, ids]
