@@ -43,7 +43,7 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
         "DETECTOR ATTACK", "DETECTOR RELEASE", "FADER ATTACK",
         "FADER RELEASE", "ACTIVITY THRESHOLD", "MAX ATTENUATION"
     };
-    const double mins[] = { 1, 50, 10, 50, -80, 6 };
+    const double mins[] = { 1, 1, 1, 1, -80, 6 };
     const double maxs[] = { 100, 2000, 500, 3000, -20, 40 };
     const double defaults[] = { 10, 350, 80, 600, -55, 20 };
 
@@ -165,6 +165,7 @@ void AutoAiutoAudioProcessorEditor::resized()
     }
 
     output.setBounds(26, 245, 240, 30);
+    resetWeights.setBounds(280, 245, 180, 30);
 
     // Eight matching meter / weight pairs. The weight fader is immediately
     // to the right of its microphone's live vertical level meter.
