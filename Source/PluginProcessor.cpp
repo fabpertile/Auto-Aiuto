@@ -47,6 +47,8 @@ void AutoAiutoAudioProcessor::prepareToPlay(double sr,int) {
     envelope.fill(0);
     gainDb.fill(0);
     smoothedGainDb.fill(0);
+    holdRemainingSamples.fill(0);
+    holdActive.fill(false);
     samplesUntilNextSend=0;
     wasEnabled=false;
 
@@ -143,13 +145,17 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
         {
             // A rising share moves the fader up using Attack and cancels Hold.
             holdRemainingSamples[channel]=0;
+            holdActive[channel]=false;
             smoothedGainDb[channel]=targetDb+(currentDb-targetDb)*std::pow(attackCoeff,(float)n);
         }
         else
         {
             // When a share falls, hold the previous fader position briefly.
-            if (holdRemainingSamples[channel] <= 0)
+            if (!holdActive[channel])
+            {
                 holdRemainingSamples[channel]=static_cast<int64_t>(std::llround(sampleRate*holdMs*0.001));
+                holdActive[channel]=true;
+            }
             if (holdRemainingSamples[channel] > 0)
             {
                 holdRemainingSamples[channel]=std::max<int64_t>(0,holdRemainingSamples[channel]-n);
