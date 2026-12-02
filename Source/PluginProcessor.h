@@ -31,6 +31,7 @@ public:
 private:
     std::array<float,8> envelope{}, gainDb{}, smoothedGainDb{};
     std::array<int64_t,8> holdRemainingSamples{};
+    std::array<bool,8> holdActive{};
     double sampleRate = 44100.0;
     int bridgeSocket = -1;
     int samplesUntilNextSend = 0;
