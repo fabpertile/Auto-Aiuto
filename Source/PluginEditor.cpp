@@ -37,17 +37,16 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
     : AudioProcessorEditor(&p), processor(p)
 {
     const juce::String ids[] = {
-        "attack", "release", "gainAttack", "gainRelease", "floor", "maxatt"
+        "gainAttack", "gainRelease", "floor", "maxatt"
     };
     const juce::String labels[] = {
-        "DETECTOR ATTACK", "DETECTOR RELEASE", "FADER ATTACK",
-        "FADER RELEASE", "ACTIVITY THRESHOLD", "MAX ATTENUATION"
+        "FADER ATTACK", "FADER RELEASE", "ACTIVITY THRESHOLD", "MAX ATTENUATION"
     };
-    const double mins[] = { 1, 1, 1, 1, -80, 6 };
-    const double maxs[] = { 100, 2000, 500, 3000, -20, 40 };
-    const double defaults[] = { 10, 350, 80, 600, -55, 20 };
+    const double mins[] = { 1, 1, -80, 6 };
+    const double maxs[] = { 500, 3000, -20, 40 };
+    const double defaults[] = { 80, 600, -55, 20 };
 
-    for (int i = 0; i < 6; ++i)
+    for (int i = 0; i < 4; ++i)
     {
         auto& label = controlLabels[(size_t)i];
         label.setText(labels[i], juce::dontSendNotification);
@@ -63,7 +62,7 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
         slider.setRange(mins[i], maxs[i]);
         slider.setValue(defaults[i]);
         slider.setNumDecimalPlacesToDisplay(0);
-        slider.setTextValueSuffix(i == 4 ? " dBFS" : i == 5 ? " dB" : " ms");
+        slider.setTextValueSuffix(i == 2 ? " dBFS" : i == 3 ? " dB" : " ms");
         slider.onValueChange = [this, i, ids]
         {
             if (auto* parameter = processor.parameters.getParameter(ids[i]))
@@ -173,11 +172,11 @@ void AutoAiutoAudioProcessorEditor::paint(juce::Graphics& g)
 
 void AutoAiutoAudioProcessorEditor::resized()
 {
-    for (int i = 0; i < 6; ++i)
+    for (int i = 0; i < 4; ++i)
     {
-        const int x = 18 + i * 155;
-        controlLabels[(size_t)i].setBounds(x, 76, 144, 20);
-        controls[(size_t)i].setBounds(x + 3, 96, 138, 135);
+        const int x = 28 + i * 235;
+        controlLabels[(size_t)i].setBounds(x, 76, 210, 20);
+        controls[(size_t)i].setBounds(x + 8, 96, 194, 135);
     }
 
     output.setBounds(26, 245, 240, 30);
