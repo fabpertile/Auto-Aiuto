@@ -37,15 +37,15 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
     : AudioProcessorEditor(&p), processor(p)
 {
     const juce::String ids[] = {
-        "gainAttack", "hold", "decay", "gainRelease", "maxatt"
+        "gainAttack", "hold", "decay", "gainRelease", "floorRecovery", "maxatt"
     };
     const juce::String labels[] = {
-        "ATTACK", "HOLD", "DECAY", "RELEASE", "MAX ATTENUATION"
+        "ATTACK", "HOLD", "DECAY", "RELEASE", "FLOOR RECOVERY", "MAX ATTENUATION"
     };
-    const double mins[] = { 1, 0, 1, 1, 6 };
-    const double maxs[] = { 1000, 2000, 3000, 5000, 40 };
+    const double mins[] = { 1, 0, 1, 1, 1, 6 };
+    const double maxs[] = { 1000, 2000, 3000, 5000, 10000, 40 };
 
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < 6; ++i)
     {
         auto& label = controlLabels[(size_t)i];
         label.setText(labels[i], juce::dontSendNotification);
@@ -61,7 +61,7 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
         slider.setRange(mins[i], maxs[i]);
         slider.setValue(processor.parameters.getRawParameterValue(ids[i])->load(), juce::dontSendNotification);
         slider.setNumDecimalPlacesToDisplay(0);
-        slider.setTextValueSuffix(i == 4 ? " dB" : " ms");
+        slider.setTextValueSuffix(i == 5 ? " dB" : " ms");
         slider.onValueChange = [this, i, ids]
         {
             if (auto* parameter = processor.parameters.getParameter(ids[i]))
@@ -71,7 +71,7 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
     }
 
     addAndMakeVisible(output);
-    output.setButtonText("SEND AUTOMATION MIDI");
+    output.setButtonText("TRANSMIT AUTOMATION TO HOST");
     output.setToggleState(false, juce::dontSendNotification);
     output.onClick = [this]
     {
@@ -171,11 +171,11 @@ void AutoAiutoAudioProcessorEditor::paint(juce::Graphics& g)
 
 void AutoAiutoAudioProcessorEditor::resized()
 {
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < 6; ++i)
     {
-        const int x = 18 + i * 188;
-        controlLabels[(size_t)i].setBounds(x, 76, 174, 20);
-        controls[(size_t)i].setBounds(x + 4, 96, 166, 135);
+        const int x = 12 + i * 158;
+        controlLabels[(size_t)i].setBounds(x, 76, 150, 20);
+        controls[(size_t)i].setBounds(x + 2, 96, 146, 135);
     }
 
     output.setBounds(26, 245, 240, 30);
