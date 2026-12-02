@@ -49,6 +49,7 @@ void AutoAiutoAudioProcessor::prepareToPlay(double sr,int) {
     smoothedGainDb.fill(0);
     holdRemainingSamples.fill(0);
     holdActive.fill(false);
+    yielding.fill(false);
     samplesUntilNextSend=0;
     wasEnabled=false;
 
