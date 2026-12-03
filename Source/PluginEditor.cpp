@@ -130,29 +130,45 @@ void AutoAiutoLookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button&
 void AutoAiutoLevelMeter::paint(juce::Graphics& g)
 {
     auto bounds = getLocalBounds().toFloat();
-    g.setColour(juce::Colour(0xff191b15));
-    g.fillRoundedRectangle(bounds, 4.0f);
-    auto inner = bounds.reduced(4.0f, 5.0f);
-    const float db = level > 0.000001f ? juce::Decibels::gainToDecibels(level) : -60.0f;
-    const float proportion = juce::jlimit(0.0f, 1.0f, (db + 60.0f) / 60.0f);
-    const float filledHeight = inner.getHeight() * proportion;
-    const int segments = 28;
-    const float gap = 1.5f;
-    const float segmentHeight = (inner.getHeight() - gap * (segments - 1)) / segments;
-    for (int i = 0; i < segments; ++i)
+    g.setColour(juce::Colour(0xff171914));
+    g.fillRoundedRectangle(bounds, 7.0f);
+    g.setColour(juce::Colour(0xffb08b52));
+    g.drawRoundedRectangle(bounds, 7.0f, 1.5f);
+
+    auto face = bounds.reduced(5.0f);
+    g.setColour(juce::Colour(0xffe6d6ad));
+    g.fillRoundedRectangle(face, 5.0f);
+    g.setColour(juce::Colour(0xff8b7048));
+    g.drawRoundedRectangle(face, 5.0f, 1.0f);
+
+    const auto centre = juce::Point<float>(face.getCentreX(), face.getBottom() - 12.0f);
+    const float radius = juce::jmin(face.getWidth() * 0.43f, face.getHeight() * 0.72f);
+    // Printed analogue scale, sweeping from -20 to +3 VU.
+    for (int i = 0; i <= 10; ++i)
     {
-        const float y = inner.getBottom() - (i + 1) * segmentHeight - i * gap;
-        const float centre = inner.getBottom() - (y + segmentHeight * 0.5f);
-        if (centre > filledHeight) continue;
-        const float segmentDb = -60.0f + (centre / inner.getHeight()) * 60.0f;
-        const auto colour = segmentDb > -6.0f ? juce::Colour(0xffd65b3e)
-                           : segmentDb > -18.0f ? juce::Colour(0xffd6a34e)
-                           : juce::Colour(0xff9caa70);
-        g.setColour(colour);
-        g.fillRoundedRectangle(inner.getX(), y, inner.getWidth(), segmentHeight, 1.0f);
+        const float p = (float)i / 10.0f;
+        const float angle = juce::MathConstants<float>::pi * (1.18f + p * 0.64f);
+        const float inner = radius * (i % 2 == 0 ? 0.78f : 0.84f);
+        const float outer = radius * 0.96f;
+        juce::Point<float> a(centre.x + std::cos(angle) * inner, centre.y + std::sin(angle) * inner);
+        juce::Point<float> b(centre.x + std::cos(angle) * outer, centre.y + std::sin(angle) * outer);
+        g.setColour(juce::Colour(0xff493f2e));
+        g.drawLine(a.x, a.y, b.x, b.y, i % 2 == 0 ? 1.3f : 0.7f);
     }
-    g.setColour(juce::Colour(0xffa18a5c));
-    g.drawRoundedRectangle(bounds, 4.0f, 1.0f);
+    const float db = level > 0.000001f ? juce::Decibels::gainToDecibels(level) : -60.0f;
+    const float p = juce::jlimit(0.0f, 1.0f, (db + 20.0f) / 23.0f);
+    const float angle = juce::MathConstants<float>::pi * (1.18f + p * 0.64f);
+    juce::Point<float> needle(centre.x + std::cos(angle) * radius * 0.82f,
+                              centre.y + std::sin(angle) * radius * 0.82f);
+    g.setColour(juce::Colour(0xff9e3328));
+    g.drawLine(centre.x + 1.0f, centre.y + 1.0f, needle.x + 1.0f, needle.y + 1.0f, 2.6f);
+    g.setColour(juce::Colour(0xff29251d));
+    g.drawLine(centre.x, centre.y, needle.x, needle.y, 1.7f);
+    g.setColour(juce::Colour(0xff51422d));
+    g.fillEllipse(juce::Rectangle<float>(7.0f, 7.0f).withCentre(centre));
+    g.setColour(juce::Colour(0xff665338));
+    g.setFont(juce::Font(8.0f, juce::Font::bold));
+    g.drawText("VU", face.removeFromBottom(13.0f), juce::Justification::centred);
 }
 
 AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProcessor& p)
@@ -160,12 +176,12 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
 {
     setLookAndFeel(&vintageLook);
 
-    const juce::String ids[] = {"gainAttack", "hold", "decay", "gainRelease", "maxatt"};
-    const juce::String labels[] = {"ATTACK", "HOLD", "DECAY", "RELEASE", "MAX ATTENUATION"};
-    const double mins[] = {1, 0, 1, 1, 6};
-    const double maxs[] = {1000, 2000, 3000, 5000, 80};
+    const juce::String ids[] = {"gainAttack", "hold", "decay", "gainRelease", "maxatt", "selectivity"};
+    const juce::String labels[] = {"ATTACK", "HOLD", "DECAY", "RELEASE", "MAX ATTENUATION", "SELECTIVITY"};
+    const double mins[] = {1, 0, 1, 1, 6, 0};
+    const double maxs[] = {1000, 2000, 3000, 5000, 80, 40};
 
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < 6; ++i)
     {
         auto& label = controlLabels[(size_t)i];
         label.setText(labels[i], juce::dontSendNotification);
@@ -181,7 +197,7 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
         slider.setRange(mins[i], maxs[i]);
         slider.setValue(processor.parameters.getRawParameterValue(ids[i])->load(), juce::dontSendNotification);
         slider.setNumDecimalPlacesToDisplay(0);
-        slider.setTextValueSuffix(i == 4 ? " dB" : " ms");
+        slider.setTextValueSuffix(i >= 4 ? " dB" : " ms");
         slider.setColour(juce::Slider::rotarySliderFillColourId, brass);
         slider.onValueChange = [this, i, ids]
         {
@@ -328,18 +344,18 @@ void AutoAiutoAudioProcessorEditor::resized()
     {
         const int x = left + i * 101;
         names[(size_t)i].setBounds(x, 108, 94, 24);
-        meters[(size_t)i].setBounds(x + 7, 146, 30, 350);
-        weights[(size_t)i].setBounds(x + 45, 146, 40, 350);
-        weightValues[(size_t)i].setBounds(x + 39, 498, 52, 22);
+        meters[(size_t)i].setBounds(x + 7, 145, 80, 125);
+        weights[(size_t)i].setBounds(x + 25, 285, 50, 205);
+        weightValues[(size_t)i].setBounds(x + 24, 492, 52, 22);
         muteButtons[(size_t)i].setBounds(x + 8, 548, 82, 34);
     }
 
-    // Five substantial vintage rotary controls in the right-hand bay.
-    const int knobX[] = {870, 982, 870, 982, 922};
-    const int knobY[] = {145, 145, 300, 300, 455};
-    const int knobW[] = {102, 102, 102, 102, 112};
-    const int knobH[] = {102, 102, 102, 102, 104};
-    for (int i = 0; i < 5; ++i)
+    // Six vintage rotary controls arranged in three rows in the right-hand bay.
+    const int knobX[] = {870, 982, 870, 982, 870, 982};
+    const int knobY[] = {145, 145, 300, 300, 455, 455};
+    const int knobW[] = {102, 102, 102, 102, 102, 102};
+    const int knobH[] = {102, 102, 102, 102, 102, 102};
+    for (int i = 0; i < 6; ++i)
     {
         controlLabels[(size_t)i].setBounds(knobX[i]-5, knobY[i]-27, knobW[i]+10, 22);
         controls[(size_t)i].setBounds(knobX[i], knobY[i], knobW[i], knobH[i]);
