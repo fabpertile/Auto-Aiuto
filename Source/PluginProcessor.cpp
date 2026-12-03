@@ -13,7 +13,8 @@ static juce::AudioProcessorValueTreeState::ParameterLayout makeParams() {
     p.push_back(std::make_unique<juce::AudioParameterFloat>("hold", "Hold", juce::NormalisableRange<float>(0.0f,2000.0f,1.0f),150.0f,"ms"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("decay", "Decay", juce::NormalisableRange<float>(1.0f,3000.0f,1.0f),350.0f,"ms"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("gainRelease", "Release", juce::NormalisableRange<float>(1.0f,5000.0f,1.0f),800.0f,"ms"));
-    p.push_back(std::make_unique<juce::AudioParameterFloat>("maxatt", "Max attenuation", juce::NormalisableRange<float>(6.0f,80.0f,0.5f),20.0f,"dB"));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>("maxatt", "Max attenuation", juce::NormalisableRange<float>(6.0f,80.0f,0.5f),80.0f,"dB"));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>("selectivity", "Selectivity", juce::NormalisableRange<float>(0.0f,40.0f,0.1f),1.0f,"dB"));
     // Per-microphone preference: 100% is neutral, 200% doubles the channel's
     // contribution to the gain-sharing calculation, and 0% excludes it.
     for (int i = 0; i < 8; ++i) {
@@ -121,6 +122,7 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
     const float decayMs=parameters.getRawParameterValue("decay")->load();
     const float releaseMs=parameters.getRawParameterValue("gainRelease")->load();
     const float maxAtt=parameters.getRawParameterValue("maxatt")->load();
+    const float selectivityDb=parameters.getRawParameterValue("selectivity")->load();
     const float trim=juce::Decibels::decibelsToGain(parameters.getRawParameterValue("trim")->load());
     const bool enabled=parameters.getRawParameterValue("enabled")->load()>0.5f;
 
@@ -158,7 +160,6 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
     // Dominance follows measured signal level, with per-mic Weight applied.
     // Retain the incumbent until a challenger exceeds it by 1.5 dB.
     constexpr float takeoverMarginDb = 1.5f;
-    constexpr float dominantCohortWidthDb = 3.0f;
     constexpr float tinyLevel = 1.0e-8f;
     int strongestChannel = -1;
     float strongestLevel = 0.0f;
@@ -183,14 +184,14 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
         }
     }
 
-    // Only microphones within 3 dB of the leader form the dominant cohort.
-    // Their linear gain allocations sum to unity. Other mics are independently
-    // targeted at Max Attenuation and do not participate in gain sharing.
+    // Selectivity defines the maximum level difference below the leader that
+    // still qualifies a microphone for the dominant cohort. Only this cohort
+    // shares unity linear gain. Every other microphone is sent to Max Attenuation.
     std::array<bool,8> isDominant{};
     float dominantSum = 0.0f;
     if (dominantChannel >= 0) {
         const float leaderLevel = weightedActivity[(size_t)dominantChannel];
-        const float cohortFloor = leaderLevel * juce::Decibels::decibelsToGain(-dominantCohortWidthDb);
+        const float cohortFloor = leaderLevel * juce::Decibels::decibelsToGain(-selectivityDb);
         for (int c = 0; c < 8; ++c) {
             const float level = weightedActivity[(size_t)c];
             if (level > tinyLevel && level >= cohortFloor) {
