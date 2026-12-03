@@ -127,6 +127,27 @@ void AutoAiutoLookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button&
     }
 }
 
+void AutoAiutoLookAndFeel::drawToggleButton(juce::Graphics& g, juce::ToggleButton& button,
+                                                       bool highlighted, bool down)
+{
+    // Draw the automation switch directly. Avoid JUCE's default tick-box path,
+    // which is the path implicated by the Nuendo editor-construction crash.
+    auto bounds = button.getLocalBounds().toFloat().reduced(1.5f);
+    const bool active = button.getToggleState();
+    g.setColour(juce::Colour(0xff171912));
+    g.fillRoundedRectangle(bounds.translated(1.0f, 2.0f), 4.0f);
+    auto face = active ? juce::Colour(0xffd28b2e) : juce::Colour(0xff65563b);
+    if (down) face = face.darker(0.25f);
+    else if (highlighted) face = face.brighter(0.12f);
+    g.setColour(face);
+    g.fillRoundedRectangle(bounds, 4.0f);
+    g.setColour(juce::Colour(0xffd9bd83));
+    g.drawRoundedRectangle(bounds, 4.0f, 1.0f);
+    g.setColour(active ? juce::Colour(0xff201d15) : cream);
+    g.setFont(juce::Font(11.0f, juce::Font::bold));
+    g.drawText(button.getButtonText(), button.getLocalBounds(), juce::Justification::centred);
+}
+
 void AutoAiutoLevelMeter::paint(juce::Graphics& g)
 {
     auto bounds = getLocalBounds().toFloat();
