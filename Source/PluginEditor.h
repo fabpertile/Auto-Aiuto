@@ -31,8 +31,8 @@ private:
     void timerCallback() override;
     AutoAiutoAudioProcessor& processor;
     AutoAiutoLookAndFeel vintageLook;
-    std::array<juce::Slider,5> controls;
-    std::array<juce::Label,5> controlLabels;
+    std::array<juce::Slider,6> controls;
+    std::array<juce::Label,6> controlLabels;
     juce::ToggleButton output;
     juce::TextButton resetWeights;
     std::array<juce::Label,8> names;
