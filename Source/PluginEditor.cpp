@@ -68,7 +68,7 @@ void AutoAiutoLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int
 
 void AutoAiutoLookAndFeel::drawLinearSlider(juce::Graphics& g, int x, int y, int width, int height,
                                              float sliderPos, float, float,
-                                             juce::Slider::SliderStyle style, juce::Slider&)
+                                             juce::Slider::SliderStyle style, juce::Slider& slider)
 {
     auto bounds = juce::Rectangle<float>((float)x, (float)y, (float)width, (float)height);
     if (style == juce::Slider::LinearVertical)
@@ -103,7 +103,7 @@ void AutoAiutoLookAndFeel::drawLinearSlider(juce::Graphics& g, int x, int y, int
         g.drawLine(cap.getX() + 3.0f, cap.getCentreY(), cap.getRight() - 3.0f, cap.getCentreY(), 1.0f);
     }
     else
-        juce::LookAndFeel_V4::drawLinearSlider(g, x, y, width, height, sliderPos, 0.0f, 0.0f, style, *static_cast<juce::Slider*>(nullptr));
+        juce::LookAndFeel_V4::drawLinearSlider(g, x, y, width, height, sliderPos, 0.0f, 0.0f, style, slider);
 }
 
 void AutoAiutoLookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button& button,
