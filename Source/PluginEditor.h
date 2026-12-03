@@ -2,6 +2,17 @@
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
 
+class AutoAiutoLookAndFeel : public juce::LookAndFeel_V4
+{
+public:
+    AutoAiutoLookAndFeel();
+    void drawRotarySlider(juce::Graphics&, int, int, int, int, float, float, float, juce::Slider&) override;
+    void drawLinearSlider(juce::Graphics&, int, int, int, int, float, float, float,
+                          juce::Slider::SliderStyle, juce::Slider&) override;
+    void drawButtonBackground(juce::Graphics&, juce::Button&, const juce::Colour&,
+                              bool, bool) override;
+};
+
 class AutoAiutoLevelMeter : public juce::Component {
 public:
     void setLevel(float newLevel) { level = juce::jlimit(0.0f, 1.0f, newLevel); repaint(); }
@@ -19,6 +30,7 @@ public:
 private:
     void timerCallback() override;
     AutoAiutoAudioProcessor& processor;
+    AutoAiutoLookAndFeel vintageLook;
     std::array<juce::Slider,5> controls;
     std::array<juce::Label,5> controlLabels;
     juce::ToggleButton output;
