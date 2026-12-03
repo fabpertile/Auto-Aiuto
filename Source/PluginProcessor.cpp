@@ -13,7 +13,7 @@ static juce::AudioProcessorValueTreeState::ParameterLayout makeParams() {
     p.push_back(std::make_unique<juce::AudioParameterFloat>("hold", "Hold", juce::NormalisableRange<float>(0.0f,2000.0f,1.0f),150.0f,"ms"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("decay", "Decay", juce::NormalisableRange<float>(1.0f,3000.0f,1.0f),350.0f,"ms"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("gainRelease", "Release", juce::NormalisableRange<float>(1.0f,5000.0f,1.0f),800.0f,"ms"));
-    p.push_back(std::make_unique<juce::AudioParameterFloat>("maxatt", "Max attenuation", juce::NormalisableRange<float>(6.0f,70.0f,0.5f),20.0f,"dB"));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>("maxatt", "Max attenuation", juce::NormalisableRange<float>(6.0f,80.0f,0.5f),20.0f,"dB"));
     // Per-microphone preference: 100% is neutral, 200% doubles the channel's
     // contribution to the gain-sharing calculation, and 0% excludes it.
     for (int i = 0; i < 8; ++i) {
@@ -85,6 +85,7 @@ void AutoAiutoAudioProcessor::prepareToPlay(double sr,int) {
     yielding.fill(false);
     samplesUntilNextSend=0;
     wasEnabled=false;
+    dominantChannel=-1;
 
     if (bridgeSocket >= 0)
         ::close(bridgeSocket);
@@ -154,40 +155,67 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
         sum += weightedActivity[(size_t)c];
     }
 
-    // Estimate how broadly the total gain share is distributed. A value near 1
-    // means one microphone dominates; a value near 8 means all eight contribute
-    // similarly. Broadly shared activity is treated as room tone/noise, not speech.
-    float shareConcentration=0.0f;
-    if (sum > 1.0e-8f)
-    {
-        for (int c=0;c<8;++c)
-        {
-            const float share=weightedActivity[(size_t)c]/sum;
-            shareConcentration += share*share;
+    // Dominance follows measured signal level, with per-mic Weight applied.
+    // Retain the incumbent until a challenger exceeds it by 1.5 dB.
+    constexpr float takeoverMarginDb = 1.5f;
+    constexpr float dominantCohortWidthDb = 3.0f;
+    constexpr float tinyLevel = 1.0e-8f;
+    int strongestChannel = -1;
+    float strongestLevel = 0.0f;
+    for (int c = 0; c < 8; ++c)
+        if (weightedActivity[(size_t)c] > strongestLevel) {
+            strongestLevel = weightedActivity[(size_t)c];
+            strongestChannel = c;
+        }
+
+    if (strongestChannel < 0 || strongestLevel <= tinyLevel)
+        dominantChannel = -1;
+    else {
+        const bool incumbentValid = dominantChannel >= 0 && dominantChannel < 8 &&
+            weightedActivity[(size_t)dominantChannel] > tinyLevel;
+        if (!incumbentValid)
+            dominantChannel = strongestChannel;
+        else if (strongestChannel != dominantChannel) {
+            const float incumbentDb = juce::Decibels::gainToDecibels(weightedActivity[(size_t)dominantChannel]);
+            const float challengerDb = juce::Decibels::gainToDecibels(strongestLevel);
+            if (challengerDb > incumbentDb + takeoverMarginDb)
+                dominantChannel = strongestChannel;
         }
     }
-    const float effectiveMicCount = shareConcentration > 1.0e-8f
-        ? 1.0f/shareConcentration : 0.0f;
-    const bool broadlyShared = effectiveMicCount >= 3.0f;
+
+    // Only microphones within 3 dB of the leader form the dominant cohort.
+    // Their linear gain allocations sum to unity. Other mics are independently
+    // targeted at Max Attenuation and do not participate in gain sharing.
+    std::array<bool,8> isDominant{};
+    float dominantSum = 0.0f;
+    if (dominantChannel >= 0) {
+        const float leaderLevel = weightedActivity[(size_t)dominantChannel];
+        const float cohortFloor = leaderLevel * juce::Decibels::decibelsToGain(-dominantCohortWidthDb);
+        for (int c = 0; c < 8; ++c) {
+            const float level = weightedActivity[(size_t)c];
+            if (level > tinyLevel && level >= cohortFloor) {
+                isDominant[(size_t)c] = true;
+                dominantSum += level;
+            }
+        }
+    }
 
     unsigned char bridgePacket[12] = {
         0x41, 0x41, 0x49, static_cast<unsigned char>(enabled ? '1' : '0'),
         0,0,0,0,0,0,0,0
     };
 
-    // Calculate every target first so we can tell whether a DIFFERENT
-    // microphone is opening. An active mic must not close just because its
-    // own level dips during a breath; it yields only when another mic opens.
+    // Dominant microphones alone share unity gain in proportion to signal.
     std::array<float,8> targetDbByChannel{};
     std::array<bool,8> opening{};
-    for (int c=0;c<8;++c)
-    {
-        const float share=sum>1.0e-8f?weightedActivity[(size_t)c]/sum:0.0f;
-        float targetDb=share>0.0f
-            ? juce::Decibels::gainToDecibels(share) : -maxAtt;
-        targetDbByChannel[(size_t)c]=juce::jlimit(-maxAtt,0.0f,targetDb);
-        opening[(size_t)c]=!broadlyShared &&
-            targetDbByChannel[(size_t)c]>smoothedGainDb[(size_t)c];
+    for (int c = 0; c < 8; ++c) {
+        float targetDb = -maxAtt;
+        if (isDominant[(size_t)c] && dominantSum > tinyLevel) {
+            const float share = weightedActivity[(size_t)c] / dominantSum;
+            targetDb = juce::Decibels::gainToDecibels(share);
+        }
+        targetDbByChannel[(size_t)c] = juce::jlimit(-maxAtt, 0.0f, targetDb);
+        opening[(size_t)c] = targetDbByChannel[(size_t)c] > smoothedGainDb[(size_t)c] + 0.01f;
     }
 
     // On the first enabled block, synchronise conservatively. Never open a
@@ -215,8 +243,7 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
             holdRemainingSamples[channel]=0;
             holdActive[channel]=false;
             yielding[channel]=false;
-            if (!broadlyShared)
-                smoothedGainDb[channel]=targetDb+(currentDb-targetDb)*std::pow(attackCoeff,(float)n);
+            smoothedGainDb[channel]=targetDb+(currentDb-targetDb)*std::pow(attackCoeff,(float)n);
         }
         else
         {
