@@ -13,7 +13,7 @@ static juce::AudioProcessorValueTreeState::ParameterLayout makeParams() {
     p.push_back(std::make_unique<juce::AudioParameterFloat>("hold", "Hold", juce::NormalisableRange<float>(0.0f,2000.0f,1.0f),150.0f,"ms"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("decay", "Decay", juce::NormalisableRange<float>(1.0f,3000.0f,1.0f),350.0f,"ms"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("gainRelease", "Release", juce::NormalisableRange<float>(1.0f,5000.0f,1.0f),800.0f,"ms"));
-    p.push_back(std::make_unique<juce::AudioParameterFloat>("maxatt", "Max attenuation", juce::NormalisableRange<float>(6.0f,40.0f,0.5f),20.0f,"dB"));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>("maxatt", "Max attenuation", juce::NormalisableRange<float>(6.0f,60.0f,0.5f),20.0f,"dB"));
     // Per-microphone preference: 100% is neutral, 200% doubles the channel's
     // contribution to the gain-sharing calculation, and 0% excludes it.
     for (int i = 0; i < 8; ++i) {
@@ -27,6 +27,39 @@ static juce::AudioProcessorValueTreeState::ParameterLayout makeParams() {
     p.push_back(std::make_unique<juce::AudioParameterFloat>("trim", "Input trim", juce::NormalisableRange<float>(-12.0f,12.0f,0.1f),0.0f,"dB"));
     p.push_back(std::make_unique<juce::AudioParameterBool>("enabled", "Transmit automation to host", false));
     return {p.begin(),p.end()};
+}
+
+// Inverse calibration of this Nuendo 15 fader's MIDI CC response.
+// Each pair is {fader level in dB, MIDI CC value}. The -60 dB endpoint
+// deliberately maps to CC 0 (Nuendo's hard-silence position); the measured
+// finite points are interpolated between without assuming a linear fader law.
+static int nuendoCcForAttenuation(float attenuationDb)
+{
+    struct Point { float db; int cc; };
+    static constexpr Point curve[] = {
+        {-60.0f, 0},
+        {-49.3f, 6},
+        {-32.3f, 16},
+        {-21.9f, 29},
+        {-16.3f, 40},
+        {-10.5f, 56},
+        {-4.97f, 76},
+        {0.0f, 100}
+    };
+
+    const float db = juce::jlimit(-60.0f, 0.0f, attenuationDb);
+    for (size_t i = 1; i < std::size(curve); ++i)
+    {
+        if (db <= curve[i].db)
+        {
+            const auto& lower = curve[i - 1];
+            const auto& upper = curve[i];
+            const float proportion = (db - lower.db) / (upper.db - lower.db);
+            return juce::jlimit(0, 100,
+                (int)std::lround(lower.cc + proportion * (upper.cc - lower.cc)));
+        }
+    }
+    return 100;
 }
 
 AutoAiutoAudioProcessor::AutoAiutoAudioProcessor()
@@ -119,8 +152,6 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
         const bool muted = parameters.getRawParameterValue(muteId)->load() > 0.5f;
         weightedActivity[(size_t)c] = muted ? 0.0f : activity[(size_t)c] * weight;
         sum += weightedActivity[(size_t)c];
-
-
     }
 
     // Estimate how broadly the total gain share is distributed. A value near 1
@@ -226,7 +257,9 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
         }
         gainDb[channel]=smoothedGainDb[channel];
 
-        const int value=juce::jlimit(0,127,(int)std::round((gainDb[channel]+maxAtt)/maxAtt*127.0f));
+        // Convert target attenuation through the measured Nuendo fader curve.
+        // CC 100 is 0 dB; CC 0 is the hard-silence endpoint.
+        const int value=nuendoCcForAttenuation(gainDb[channel]);
         bridgePacket[4+c]=static_cast<unsigned char>(value);
     }
 
