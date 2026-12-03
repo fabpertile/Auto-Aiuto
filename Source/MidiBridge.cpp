@@ -49,6 +49,8 @@ static MIDIEndpointRef findIACBus1()
 
 int main()
 {
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    bool reportedUdp = false;
     MIDIClientRef client = 0;
     MIDIPortRef output = 0;
     if (MIDIClientCreate(CFSTR("AUTO AIUTO MIDI Bridge"), nullptr, nullptr, &client) != noErr ||
@@ -87,6 +89,10 @@ int main()
         const ssize_t count = recv(socketFd, packet.data(), packet.size(), 0);
         if (count == 12 && packet[0] == 'A' && packet[1] == 'A' && packet[2] == 'I')
         {
+            if (!reportedUdp) {
+                std::printf("Receiving AUTO AIUTO control data on UDP 49321.\\n");
+                reportedUdp = true;
+            }
             if (packet[3] == '0') {
                 lastValues.fill(-1);
                 continue;
@@ -122,8 +128,10 @@ int main()
                 lastValues[(size_t)channel] = value;
                 hasChanges = true;
             }
-            if (hasChanges && midiPacket != nullptr)
-                MIDISend(output, destination, &packetList);
+            if (hasChanges && midiPacket != nullptr) {
+                const OSStatus sendStatus = MIDISend(output, destination, &packetList);
+                std::printf("MIDI send: %s (status %d).\\n", sendStatus == noErr ? "success" : "FAILED", (int) sendStatus);
+            }
         }
         else if (count < 0)
         {
