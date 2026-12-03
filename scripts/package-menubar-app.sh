@@ -14,9 +14,20 @@ fi
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
-xcrun swiftc -parse-as-library -O -framework Cocoa -framework CoreMIDI -framework ServiceManagement \
+# Build both Apple Silicon and Intel versions, with Ventura as the minimum OS.
+xcrun swiftc -parse-as-library -O -target arm64-apple-macosx13.0 \
+  -framework Cocoa -framework CoreMIDI -framework ServiceManagement \
   "$ROOT/MenuBar/AUTOAIUTOBridgeApp.swift" \
-  -o "$APP/Contents/MacOS/AUTOAIUTOBridge"
+  -o "$BUILD_DIR/AUTOAIUTOBridge-arm64"
+
+xcrun swiftc -parse-as-library -O -target x86_64-apple-macosx13.0 \
+  -framework Cocoa -framework CoreMIDI -framework ServiceManagement \
+  "$ROOT/MenuBar/AUTOAIUTOBridgeApp.swift" \
+  -o "$BUILD_DIR/AUTOAIUTOBridge-x86_64"
+
+lipo -create "$BUILD_DIR/AUTOAIUTOBridge-arm64" "$BUILD_DIR/AUTOAIUTOBridge-x86_64" \
+  -output "$APP/Contents/MacOS/AUTOAIUTOBridge"
+rm -f "$BUILD_DIR/AUTOAIUTOBridge-arm64" "$BUILD_DIR/AUTOAIUTOBridge-x86_64"
 
 cp "$BRIDGE" "$APP/Contents/Resources/AUTOAIUTO_MIDI_Bridge"
 chmod +x "$APP/Contents/MacOS/AUTOAIUTOBridge" "$APP/Contents/Resources/AUTOAIUTO_MIDI_Bridge"
