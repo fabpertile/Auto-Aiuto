@@ -24,14 +24,14 @@ static std::string midiName(MIDIObjectRef object)
 static MIDIEndpointRef findIACBus1()
 {
     const ItemCount total = MIDIGetNumberOfDestinations();
-    std::printf("Available CoreMIDI destinations (%u):\\n", (unsigned) total);
+    std::printf("Available CoreMIDI destinations (%u):\n", (unsigned) total);
     MIDIEndpointRef match = 0;
 
     for (ItemCount i = 0; i < total; ++i)
     {
         const MIDIEndpointRef candidate = MIDIGetDestination(i);
         const std::string name = midiName(candidate);
-        std::printf("  %u: %s\\n", (unsigned) i + 1, name.empty() ? "(unnamed)" : name.c_str());
+        std::printf("  %u: %s\n", (unsigned) i + 1, name.empty() ? "(unnamed)" : name.c_str());
 
         // CoreMIDI commonly exposes an IAC port as "Bus 1", not "IAC Bus 1".
         if (name == "IAC Bus 1" || name == "Bus 1" ||
@@ -40,9 +40,9 @@ static MIDIEndpointRef findIACBus1()
     }
 
     if (match != 0)
-        std::printf("Selected IAC MIDI destination: %s\\n", midiName(match).c_str());
+        std::printf("Selected IAC MIDI destination: %s\n", midiName(match).c_str());
     else
-        std::printf("No matching IAC Bus 1 destination found. Check that the IAC Driver is online.\\n");
+        std::printf("No matching IAC Bus 1 destination found. Check that the IAC Driver is online.\n");
 
     return match;
 }
@@ -54,7 +54,7 @@ int main()
     if (MIDIClientCreate(CFSTR("AUTO AIUTO MIDI Bridge"), nullptr, nullptr, &client) != noErr ||
         MIDIOutputPortCreate(client, CFSTR("AUTO AIUTO Output"), &output) != noErr)
     {
-        std::fprintf(stderr, "Could not initialise CoreMIDI.\\n");
+        std::fprintf(stderr, "Could not initialise CoreMIDI.\n");
         return 1;
     }
 
@@ -73,8 +73,8 @@ int main()
         return 1;
     }
 
-    std::printf("AUTO AIUTO MIDI Bridge is running.\\n");
-    std::printf("Waiting for AUTO AIUTO on localhost UDP port 49321.\\n");
+    std::printf("AUTO AIUTO MIDI Bridge is running.\n");
+    std::printf("Waiting for AUTO AIUTO on localhost UDP port 49321.\n");
     MIDIEndpointRef destination = findIACBus1();
 
     std::array<unsigned char, 12> packet{};
@@ -102,7 +102,7 @@ int main()
                         lastNotice = now;
                     continue;
                 }
-                std::printf("Connected to IAC MIDI output. Sending eight faders.\\n");
+                std::printf("Connected to IAC MIDI output. Sending eight faders.\n");
             }
 
             MIDIPacketList packetList;
