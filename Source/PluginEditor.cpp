@@ -43,7 +43,7 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
         "ATTACK", "HOLD", "DECAY", "RELEASE", "MAX ATTENUATION"
     };
     const double mins[] = { 1, 0, 1, 1, 6 };
-    const double maxs[] = { 1000, 2000, 3000, 5000, 40 };
+    const double maxs[] = { 1000, 2000, 3000, 5000, 70 };
 
     for (int i = 0; i < 5; ++i)
     {
