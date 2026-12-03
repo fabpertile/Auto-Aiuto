@@ -13,7 +13,7 @@ static juce::AudioProcessorValueTreeState::ParameterLayout makeParams() {
     p.push_back(std::make_unique<juce::AudioParameterFloat>("hold", "Hold", juce::NormalisableRange<float>(0.0f,2000.0f,1.0f),150.0f,"ms"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("decay", "Decay", juce::NormalisableRange<float>(1.0f,3000.0f,1.0f),350.0f,"ms"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("gainRelease", "Release", juce::NormalisableRange<float>(1.0f,5000.0f,1.0f),800.0f,"ms"));
-    p.push_back(std::make_unique<juce::AudioParameterFloat>("maxatt", "Max attenuation", juce::NormalisableRange<float>(6.0f,60.0f,0.5f),20.0f,"dB"));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>("maxatt", "Max attenuation", juce::NormalisableRange<float>(6.0f,70.0f,0.5f),20.0f,"dB"));
     // Per-microphone preference: 100% is neutral, 200% doubles the channel's
     // contribution to the gain-sharing calculation, and 0% excludes it.
     for (int i = 0; i < 8; ++i) {
@@ -37,7 +37,7 @@ static int nuendoCcForAttenuation(float attenuationDb)
 {
     struct Point { float db; int cc; };
     static constexpr Point curve[] = {
-        {-60.0f, 0},
+        {-70.0f, 0},
         {-49.3f, 6},
         {-32.3f, 16},
         {-21.9f, 29},
@@ -47,7 +47,7 @@ static int nuendoCcForAttenuation(float attenuationDb)
         {0.0f, 100}
     };
 
-    const float db = juce::jlimit(-60.0f, 0.0f, attenuationDb);
+    const float db = juce::jlimit(-70.0f, 0.0f, attenuationDb);
     for (size_t i = 1; i < std::size(curve); ++i)
     {
         if (db <= curve[i].db)
