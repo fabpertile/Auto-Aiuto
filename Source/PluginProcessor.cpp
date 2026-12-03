@@ -184,20 +184,19 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
         }
     }
 
-    // Selectivity defines the maximum level difference below the leader that
-    // still qualifies a microphone for the dominant cohort. Only this cohort
-    // shares unity linear gain. Every other microphone is sent to Max Attenuation.
+    // Selectivity defines which microphones qualify as co-dominant by
+    // comparison with the strongest microphone. Qualification is binary:
+    // every qualifying microphone is held at 0 dB; every other microphone
+    // targets Max Attenuation. There is deliberately no proportional gain
+    // sharing, so adding another co-dominant mic never pulls this mic down.
     std::array<bool,8> isDominant{};
-    float dominantSum = 0.0f;
     if (dominantChannel >= 0) {
         const float leaderLevel = weightedActivity[(size_t)dominantChannel];
         const float cohortFloor = leaderLevel * juce::Decibels::decibelsToGain(-selectivityDb);
         for (int c = 0; c < 8; ++c) {
             const float level = weightedActivity[(size_t)c];
-            if (level > tinyLevel && level >= cohortFloor) {
+            if (level > tinyLevel && level >= cohortFloor)
                 isDominant[(size_t)c] = true;
-                dominantSum += level;
-            }
         }
     }
 
@@ -206,17 +205,16 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
         0,0,0,0,0,0,0,0
     };
 
-    // Dominant microphones alone share unity gain in proportion to signal.
+    // Binary gain rule: every dominant/co-dominant mic targets exactly 0 dB.
+    // Every non-dominant mic targets the selected maximum attenuation.
+    // The fader's Attack/Hold/Decay settings shape transitions between states;
+    // they do not alter the steady-state target.
     std::array<float,8> targetDbByChannel{};
     std::array<bool,8> opening{};
     for (int c = 0; c < 8; ++c) {
-        float targetDb = -maxAtt;
-        if (isDominant[(size_t)c] && dominantSum > tinyLevel) {
-            const float share = weightedActivity[(size_t)c] / dominantSum;
-            targetDb = juce::Decibels::gainToDecibels(share);
-        }
-        targetDbByChannel[(size_t)c] = juce::jlimit(-maxAtt, 0.0f, targetDb);
-        opening[(size_t)c] = targetDbByChannel[(size_t)c] > smoothedGainDb[(size_t)c] + 0.01f;
+        const float targetDb = isDominant[(size_t)c] ? 0.0f : -maxAtt;
+        targetDbByChannel[(size_t)c] = targetDb;
+        opening[(size_t)c] = targetDb > smoothedGainDb[(size_t)c] + 0.01f;
     }
 
     // On the first enabled block, synchronise conservatively. Never open a
