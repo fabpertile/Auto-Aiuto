@@ -247,10 +247,14 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
         }
         else
         {
-            // A falling level on its own is not a reason to attenuate an active
-            // microphone. Another channel must begin opening first. Once that
-            // happens, Hold and Decay govern how this microphone yields.
-            if (anotherFaderOpening)
+            // A microphone outside the dominant cohort must yield whenever
+            // an active dominant cohort exists. Do not wait for a dominant
+            // fader to visibly open: the leader may already be at 0 dB.
+            // Dominant-cohort members still retain their gain through breaths
+            // unless another channel is actually opening.
+            if (dominantChannel >= 0 && !isDominant[channel])
+                yielding[channel]=true;
+            else if (anotherFaderOpening)
                 yielding[channel]=true;
 
             if (sum<=1.0e-12f)
