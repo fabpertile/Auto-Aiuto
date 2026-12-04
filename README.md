@@ -26,6 +26,13 @@ The five timing/range controls are Attack, Hold, Decay, Release, and Max Attenua
 
 Each microphone also has an independent Weight control (0–200%, 100% neutral) and Mute control. Weight changes that microphone's contribution to the gain-sharing calculation. Mute excludes it from that calculation; it does not mute the audio signal. Reset All Weights restores all eight weights to 100%.
 
+## Activity detection
+
+- Each microphone's level is smoothed (fast to rise, slow to fall) and compared with a noise floor that the plug-in learns for that channel on its own. A microphone only counts as active while it is clearly above its own background noise, so room tone and hiss never count as someone talking. There is still no threshold control.
+- When no microphone is active, the last dominant microphone is held through breaths and short pauses. After about 1.5 seconds with the whole array idle, Release returns the faders to resting attenuation.
+- Known limit: a perfectly steady signal with no gaps (a sustained tone or constant hum) is gradually treated as noise after roughly half a minute. Speech is not affected, because word gaps keep resetting the learned floor.
+- The meters show the smoothed detector level over a -60 to 0 dBFS range. Under each strip the editor shows the gain the DSP computed and the CC value being sent; amber text marks the dominant cohort.
+
 ## Nuendo control path
 
 The VST3 analyses the eight channels and sends eight fader values over localhost UDP to the separate `AUTOAIUTO_MIDI_Bridge` companion process. The bridge uses CoreMIDI to send CC7 on MIDI channels 1–8 to the macOS IAC destination `IAC Bus 1`.

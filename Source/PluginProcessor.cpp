@@ -78,6 +78,11 @@ bool AutoAiutoAudioProcessor::isBusesLayoutSupported(const BusesLayout& l) const
 
 void AutoAiutoAudioProcessor::prepareToPlay(double sr,int) {
     sampleRate=sr;
+    // The detectors keep their learned noise floors across repeated prepareToPlay
+    // calls; they only reset when the sample rate changes.
+    for(auto& detector:detectors)
+        detector.prepare(sr);
+    arrayIdleSamples=0;
     envelope.fill(0);
     gainDb.fill(0);
     smoothedGainDb.fill(0);
@@ -136,46 +141,54 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
     const float decayCoeff=coefficientForMs(decayMs);
     const float releaseCoeff=coefficientForMs(releaseMs);
 
-    std::array<float,8> activity{};
+    constexpr float tinyLevel = 1.0e-8f;
     std::array<float,8> weightedActivity{};
-    float sum=0.0f;
+    std::array<bool,8> active{};
+    bool anyActive=false;
 
     // Analyse each pre-fader input independently. Audio samples are never modified.
     for(int c=0;c<8;++c) {
-        float peak=0.0f;
+        const size_t channel=(size_t)c;
         const float* x=audio.getReadPointer(c);
-        for(int i=0;i<n;++i)
-            peak=std::max(peak,std::abs(x[i]*trim));
+        float sumSquares=0.0f;
+        for(int i=0;i<n;++i) {
+            const float v=x[i]*trim;
+            sumSquares+=v*v;
+        }
 
-        // Use the measured block peak directly. Fader ballistics do not
-        // smooth or gate the detector, so gain share follows signal strength.
-        envelope[(size_t)c]=peak;
-        activity[(size_t)c]=peak;
+        // Smoothed level plus an adaptive per-channel noise floor. A microphone
+        // only takes part in dominance decisions while its gate is open, meaning
+        // it is clearly above its own background noise. Background noise on a
+        // quiet microphone therefore never counts as someone talking.
+        detectors[channel].process(std::sqrt(sumSquares/(float)n),n);
+        envelope[channel]=detectors[channel].level();
+
         const auto weightId = "weight" + juce::String(c + 1);
         const auto muteId = "mute" + juce::String(c + 1);
         const float weight = parameters.getRawParameterValue(weightId)->load() * 0.01f;
         const bool muted = parameters.getRawParameterValue(muteId)->load() > 0.5f;
-        weightedActivity[(size_t)c] = muted ? 0.0f : activity[(size_t)c] * weight;
-        sum += weightedActivity[(size_t)c];
+        weightedActivity[channel] = muted ? 0.0f : envelope[channel] * weight;
+        active[channel] = detectors[channel].isActive() && weightedActivity[channel] > tinyLevel;
+        anyActive = anyActive || active[channel];
     }
 
-    // Dominance follows measured signal level, with per-mic Weight applied.
-    // Retain the incumbent until a challenger exceeds it by 1.5 dB.
+    // Dominance follows the smoothed level of microphones whose gate is open,
+    // with per-mic Weight applied. Retain the incumbent until a challenger
+    // exceeds it by 1.5 dB.
     constexpr float takeoverMarginDb = 1.5f;
-    constexpr float tinyLevel = 1.0e-8f;
+    constexpr double arrayIdleDelaySeconds = 1.5;
     int strongestChannel = -1;
     float strongestLevel = 0.0f;
     for (int c = 0; c < 8; ++c)
-        if (weightedActivity[(size_t)c] > strongestLevel) {
+        if (active[(size_t)c] && weightedActivity[(size_t)c] > strongestLevel) {
             strongestLevel = weightedActivity[(size_t)c];
             strongestChannel = c;
         }
 
-    if (strongestChannel < 0 || strongestLevel <= tinyLevel)
-        dominantChannel = -1;
-    else {
+    if (anyActive) {
+        arrayIdleSamples = 0;
         const bool incumbentValid = dominantChannel >= 0 && dominantChannel < 8 &&
-            weightedActivity[(size_t)dominantChannel] > tinyLevel;
+            active[(size_t)dominantChannel];
         if (!incumbentValid)
             dominantChannel = strongestChannel;
         else if (strongestChannel != dominantChannel) {
@@ -184,6 +197,17 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
             if (challengerDb > incumbentDb + takeoverMarginDb)
                 dominantChannel = strongestChannel;
         }
+    } else {
+        // No microphone is clearly active. Hold the last dominant microphone
+        // through breaths and short pauses. Only once the whole array has been
+        // idle for a while is dominance cleared, which lets Release return the
+        // faders to their resting attenuation.
+        arrayIdleSamples += n;
+        const bool leaderExcluded = dominantChannel >= 0 && dominantChannel < 8 &&
+            weightedActivity[(size_t)dominantChannel] <= tinyLevel;   // muted or Weight at 0%
+        if (leaderExcluded ||
+            arrayIdleSamples >= (int64_t)std::llround(sampleRate * arrayIdleDelaySeconds))
+            dominantChannel = -1;
     }
 
     // Selectivity defines which microphones qualify as co-dominant by
@@ -197,9 +221,12 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
         const float cohortFloor = leaderLevel * juce::Decibels::decibelsToGain(-selectivityDb);
         for (int c = 0; c < 8; ++c) {
             const float level = weightedActivity[(size_t)c];
-            if (level > tinyLevel && level >= cohortFloor)
+            if (active[(size_t)c] && level >= cohortFloor)
                 isDominant[(size_t)c] = true;
         }
+        // The leader always stays in the cohort, including while it is being
+        // held through a pause.
+        isDominant[(size_t)dominantChannel] = true;
     }
 
     unsigned char bridgePacket[12] = {
@@ -258,9 +285,9 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
             else if (anotherFaderOpening)
                 yielding[channel]=true;
 
-            if (sum<=1.0e-12f)
+            if (dominantChannel<0)
             {
-                // When the entire array is inactive, Release returns all faders
+                // When the entire array has been inactive for a while, Release returns all faders
                 // to their resting attenuation. A breath on one mic is not this.
                 holdRemainingSamples[channel]=0;
                 holdActive[channel]=false;

@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include <array>
 #include <cstdint>
+#include "ActivityDetector.h"
 
 class AutoAiutoAudioProcessor : public juce::AudioProcessor {
 public:
@@ -36,6 +37,8 @@ private:
     std::array<float,8> envelope{}, gainDb{}, smoothedGainDb{};
     std::array<int,8> sentCc{};
     std::array<bool,8> dominantFlags{};
+    std::array<ActivityDetector,8> detectors;
+    int64_t arrayIdleSamples = 0;
     std::array<int64_t,8> holdRemainingSamples{};
     std::array<bool,8> holdActive{}, yielding{};
     int dominantChannel = -1;

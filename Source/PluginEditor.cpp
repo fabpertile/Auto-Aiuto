@@ -164,7 +164,8 @@ void AutoAiutoLevelMeter::paint(juce::Graphics& g)
 
     const auto centre = juce::Point<float>(face.getCentreX(), face.getBottom() - 12.0f);
     const float radius = juce::jmin(face.getWidth() * 0.43f, face.getHeight() * 0.72f);
-    // Printed analogue scale, sweeping from -20 to +3 VU.
+    // Printed analogue scale. The needle shows the smoothed detector level over
+    // a -60 to 0 dBFS range, so quiet background noise is visible on the meter.
     for (int i = 0; i <= 10; ++i)
     {
         const float p = (float)i / 10.0f;
@@ -177,7 +178,7 @@ void AutoAiutoLevelMeter::paint(juce::Graphics& g)
         g.drawLine(a.x, a.y, b.x, b.y, i % 2 == 0 ? 1.3f : 0.7f);
     }
     const float db = level > 0.000001f ? juce::Decibels::gainToDecibels(level) : -60.0f;
-    const float p = juce::jlimit(0.0f, 1.0f, (db + 20.0f) / 23.0f);
+    const float p = juce::jlimit(0.0f, 1.0f, (db + 60.0f) / 60.0f);
     const float angle = juce::MathConstants<float>::pi * (1.18f + p * 0.64f);
     juce::Point<float> needle(centre.x + std::cos(angle) * radius * 0.82f,
                               centre.y + std::sin(angle) * radius * 0.82f);
