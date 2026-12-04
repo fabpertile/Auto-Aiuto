@@ -1,7 +1,7 @@
 name: Build AUTO AIUTO (macOS VST3)
 on:
   push:
-    branches: [main]
+    branches: [main, dsp-rebuild-stage-a]
   workflow_dispatch:
 jobs:
   build:
