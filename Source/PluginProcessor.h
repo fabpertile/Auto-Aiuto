@@ -29,9 +29,9 @@ public:
     std::array<float,8> getActivity() const;
     std::array<float,8> getGainDb() const;
 private:
-    std::array<float,8> envelope{}, gainDb{}, smoothedGainDb{};
-    std::array<int64_t,8> holdRemainingSamples{};
-    std::array<bool,8> holdActive{}, yielding{};
+    std::array<float,8> detector{}, gainDb{}, smoothedGainDb{};
+    std::array<int64_t,8> holdSamples{};
+    std::array<bool,8> holding{};
     int dominantChannel = -1;
     double sampleRate = 44100.0;
     int bridgeSocket = -1;
