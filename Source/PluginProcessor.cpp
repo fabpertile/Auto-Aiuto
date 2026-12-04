@@ -14,7 +14,7 @@ static juce::AudioProcessorValueTreeState::ParameterLayout makeParams() {
     p.push_back(std::make_unique<juce::AudioParameterFloat>("decay", "Decay", juce::NormalisableRange<float>(1.0f,3000.0f,1.0f),350.0f,"ms"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("gainRelease", "Release", juce::NormalisableRange<float>(1.0f,5000.0f,1.0f),800.0f,"ms"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("maxatt", "Max attenuation", juce::NormalisableRange<float>(6.0f,80.0f,0.5f),80.0f,"dB"));
-    p.push_back(std::make_unique<juce::AudioParameterFloat>("selectivity", "Selectivity", juce::NormalisableRange<float>(0.0f,40.0f,0.1f),1.0f,"dB"));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>("selectivity", "Selectivity", juce::NormalisableRange<float>(-30.0f,40.0f,0.1f),1.0f,"dB"));
     // Per-microphone preference: 100% is neutral, 200% doubles the channel's
     // contribution to the gain-sharing calculation, and 0% excludes it.
     for (int i = 0; i < 8; ++i) {
@@ -172,10 +172,20 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
         anyActive = anyActive || active[channel];
     }
 
+    // Selectivity is bipolar.
+    //   Above 0 dB: the co-dominant window. Mics within that many dB of the
+    //               leader are held open together (see the cohort below).
+    //   Below 0 dB: exclusivity. The cohort is the leader alone and the
+    //               takeover margin below grows by the amount below zero, so a
+    //               quieter mic cannot take dominance from a talker whose
+    //               smoothed level has momentarily dipped in a word gap.
+    const float cohortWindowDb = std::max(selectivityDb, 0.0f);
+    const float exclusivityDb = std::max(-selectivityDb, 0.0f);
+
     // Dominance follows the smoothed level of microphones whose gate is open,
     // with per-mic Weight applied. Retain the incumbent until a challenger
-    // exceeds it by 1.5 dB.
-    constexpr float takeoverMarginDb = 1.5f;
+    // exceeds it by 1.5 dB plus the exclusivity amount.
+    const float takeoverMarginDb = 1.5f + exclusivityDb;
     constexpr double arrayIdleDelaySeconds = 1.5;
     int strongestChannel = -1;
     float strongestLevel = 0.0f;
@@ -218,7 +228,7 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
     std::array<bool,8> isDominant{};
     if (dominantChannel >= 0) {
         const float leaderLevel = weightedActivity[(size_t)dominantChannel];
-        const float cohortFloor = leaderLevel * juce::Decibels::decibelsToGain(-selectivityDb);
+        const float cohortFloor = leaderLevel * juce::Decibels::decibelsToGain(-cohortWindowDb);
         for (int c = 0; c < 8; ++c) {
             const float level = weightedActivity[(size_t)c];
             if (active[(size_t)c] && level >= cohortFloor)

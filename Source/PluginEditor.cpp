@@ -200,7 +200,7 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
 
     const juce::String ids[] = {"gainAttack", "hold", "decay", "gainRelease", "maxatt", "selectivity"};
     const juce::String labels[] = {"ATTACK", "HOLD", "DECAY", "RELEASE", "MAX ATTENUATION", "SELECTIVITY"};
-    const double mins[] = {1, 0, 1, 1, 6, 0};
+    const double mins[] = {1, 0, 1, 1, 6, -30};
     const double maxs[] = {1000, 2000, 3000, 5000, 80, 40};
 
     for (int i = 0; i < 6; ++i)
