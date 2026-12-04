@@ -9,9 +9,9 @@ static juce::AudioProcessorValueTreeState::ParameterLayout makeParams() {
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> p;
     // Four-stage fader ballistics. Existing Attack/Release IDs are retained
     // so previously saved settings remain associated with those controls.
-    p.push_back(std::make_unique<juce::AudioParameterFloat>("gainAttack", "Attack", juce::NormalisableRange<float>(1.0f,1000.0f,1.0f),80.0f,"ms"));
-    p.push_back(std::make_unique<juce::AudioParameterFloat>("hold", "Hold", juce::NormalisableRange<float>(0.0f,2000.0f,1.0f),150.0f,"ms"));
-    p.push_back(std::make_unique<juce::AudioParameterFloat>("decay", "Decay", juce::NormalisableRange<float>(1.0f,3000.0f,1.0f),350.0f,"ms"));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>("gainAttack", "Attack", juce::NormalisableRange<float>(1.0f,1000.0f,1.0f),20.0f,"ms"));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>("hold", "Hold", juce::NormalisableRange<float>(0.0f,2000.0f,1.0f),0.0f,"ms"));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>("decay", "Decay", juce::NormalisableRange<float>(1.0f,3000.0f,1.0f),25.0f,"ms"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("gainRelease", "Release", juce::NormalisableRange<float>(1.0f,5000.0f,1.0f),800.0f,"ms"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("maxatt", "Max attenuation", juce::NormalisableRange<float>(6.0f,80.0f,0.5f),80.0f,"dB"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("selectivity", "Selectivity", juce::NormalisableRange<float>(0.0f,40.0f,0.1f),1.0f,"dB"));
@@ -87,6 +87,7 @@ void AutoAiutoAudioProcessor::prepareToPlay(double sr,int) {
     samplesUntilNextSend=0;
     wasEnabled=false;
     dominantChannel=-1;
+    dominanceEngine.reset();
 
     if (bridgeSocket >= 0)
         ::close(bridgeSocket);
@@ -140,15 +141,18 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
 
     // Analyse each pre-fader input independently. Audio samples are never modified.
     for(int c=0;c<8;++c) {
-        float peak=0.0f;
-        const float* x=audio.getReadPointer(c);
-        for(int i=0;i<n;++i)
-            peak=std::max(peak,std::abs(x[i]*trim));
+        double sumSquares = 0.0;
+        const float* x = audio.getReadPointer(c);
+        for (int i = 0; i < n; ++i) {
+            const double sample = static_cast<double>(x[i] * trim);
+            sumSquares += sample * sample;
+        }
 
-        // Use the measured block peak directly. Fader ballistics do not
-        // smooth or gate the detector, so gain share follows signal strength.
-        envelope[(size_t)c]=peak;
-        activity[(size_t)c]=peak;
+        // Block RMS is a more stable measure of sustained microphone level
+        // than a single peak. DominanceEngine adds fast attack / short release.
+        const float rms = static_cast<float>(std::sqrt(sumSquares / static_cast<double>(n)));
+        envelope[(size_t)c] = rms;
+        activity[(size_t)c] = rms;
         const auto weightId = "weight" + juce::String(c + 1);
         const auto muteId = "mute" + juce::String(c + 1);
         const float weight = parameters.getRawParameterValue(weightId)->load() * 0.01f;
@@ -157,62 +161,27 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
         sum += weightedActivity[(size_t)c];
     }
 
-    // Dominance follows measured signal level, with per-mic Weight applied.
-    // Retain the incumbent until a challenger exceeds it by 1.5 dB.
-    constexpr float takeoverMarginDb = 1.5f;
-    constexpr float tinyLevel = 1.0e-8f;
-    int strongestChannel = -1;
-    float strongestLevel = 0.0f;
-    for (int c = 0; c < 8; ++c)
-        if (weightedActivity[(size_t)c] > strongestLevel) {
-            strongestLevel = weightedActivity[(size_t)c];
-            strongestChannel = c;
-        }
-
-    if (strongestChannel < 0 || strongestLevel <= tinyLevel)
-        dominantChannel = -1;
-    else {
-        const bool incumbentValid = dominantChannel >= 0 && dominantChannel < 8 &&
-            weightedActivity[(size_t)dominantChannel] > tinyLevel;
-        if (!incumbentValid)
-            dominantChannel = strongestChannel;
-        else if (strongestChannel != dominantChannel) {
-            const float incumbentDb = juce::Decibels::gainToDecibels(weightedActivity[(size_t)dominantChannel]);
-            const float challengerDb = juce::Decibels::gainToDecibels(strongestLevel);
-            if (challengerDb > incumbentDb + takeoverMarginDb)
-                dominantChannel = strongestChannel;
-        }
-    }
-
-    // Selectivity defines which microphones qualify as co-dominant by
-    // comparison with the strongest microphone. Qualification is binary:
-    // every qualifying microphone is held at 0 dB; every other microphone
-    // targets Max Attenuation. There is deliberately no proportional gain
-    // sharing, so adding another co-dominant mic never pulls this mic down.
-    std::array<bool,8> isDominant{};
-    if (dominantChannel >= 0) {
-        const float leaderLevel = weightedActivity[(size_t)dominantChannel];
-        const float cohortFloor = leaderLevel * juce::Decibels::decibelsToGain(-selectivityDb);
-        for (int c = 0; c < 8; ++c) {
-            const float level = weightedActivity[(size_t)c];
-            if (level > tinyLevel && level >= cohortFloor)
-                isDominant[(size_t)c] = true;
-        }
-    }
+    // Relative-level dominance: compare every weighted microphone with
+    // the current leader. This is not a noise gate and does not estimate
+    // microphone self-noise. Selectivity defines the co-dominant level band.
+    const auto dominance = dominanceEngine.process(
+        weightedActivity, n, sampleRate, selectivityDb, 0.5f);
+    dominantChannel = dominance.leader;
+    const auto isDominant = dominance.dominant;
 
     unsigned char bridgePacket[12] = {
         0x41, 0x41, 0x49, static_cast<unsigned char>(enabled ? '1' : '0'),
         0,0,0,0,0,0,0,0
     };
 
-    // Binary gain rule: every dominant/co-dominant mic targets exactly 0 dB.
-    // Every non-dominant mic targets the selected maximum attenuation.
-    // The fader's Attack/Hold/Decay settings shape transitions between states;
-    // they do not alter the steady-state target.
+    // Equal-power gain sharing applies only to the dominant cohort.
+    // Every non-dominant microphone targets the selected full attenuation.
+    const float sharedDominantGainDb =
+        DominanceEngine::sharedGainDb(dominance.dominantCount);
     std::array<float,8> targetDbByChannel{};
     std::array<bool,8> opening{};
     for (int c = 0; c < 8; ++c) {
-        const float targetDb = isDominant[(size_t)c] ? 0.0f : -maxAtt;
+        const float targetDb = isDominant[(size_t)c] ? sharedDominantGainDb : -maxAtt;
         targetDbByChannel[(size_t)c] = targetDb;
         opening[(size_t)c] = targetDb > smoothedGainDb[(size_t)c] + 0.01f;
     }
@@ -235,6 +204,15 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
             holdRemainingSamples[channel]=0;
             holdActive[channel]=false;
             yielding[channel]=false;
+        }
+        else if (isDominant[channel])
+        {
+            // A newly enlarged co-dominant group shares gain immediately.
+            // This is a gain-sharing adjustment, not a dominance handover.
+            holdRemainingSamples[channel]=0;
+            holdActive[channel]=false;
+            yielding[channel]=false;
+            smoothedGainDb[channel]=targetDb+(currentDb-targetDb)*std::pow(decayCoeff,(float)n);
         }
         else if (targetDb>=currentDb)
         {
