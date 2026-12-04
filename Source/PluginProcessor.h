@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include <array>
 #include <cstdint>
+#include "DominanceEngine.h"
 
 class AutoAiutoAudioProcessor : public juce::AudioProcessor {
 public:
@@ -33,6 +34,7 @@ private:
     std::array<int64_t,8> holdRemainingSamples{};
     std::array<bool,8> holdActive{}, yielding{};
     int dominantChannel = -1;
+    DominanceEngine dominanceEngine;
     double sampleRate = 44100.0;
     int bridgeSocket = -1;
     int samplesUntilNextSend = 0;
