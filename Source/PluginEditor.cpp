@@ -39,7 +39,7 @@ void AutoAiutoAudioProcessorEditor::paint(juce::Graphics& g){
  g.setColour(brass.withAlpha(.8f));g.drawRoundedRectangle(b.reduced(7),12,2);g.setColour(cream);g.setFont(juce::Font(29,juce::Font::bold));g.drawText("AUTO AIUTO",42,20,400,40,juce::Justification::left);
  g.setColour(cream.withAlpha(.75f));g.setFont(juce::Font(11,juce::Font::bold));g.drawText("8-CHANNEL DOMINANCE AUTOMATION",44,59,420,18,juce::Justification::left);g.drawText("FABIO PERTILE",getWidth()-230,34,170,20,juce::Justification::right);
  g.setColour(brass);g.drawRoundedRectangle(juce::Rectangle<float>(25,95,820,495),8,1.4f);g.drawRoundedRectangle(juce::Rectangle<float>(860,95,235,495),8,1.4f);
- g.setColour(cream.withAlpha(.8f));g.setFont(juce::Font(10,juce::Font.bold));g.drawText("MICROPHONE CHANNELS",42,102,300,18,juce::Justification::left);g.drawText("FADER BALLISTICS & DOMINANCE",875,102,210,18,juce::Justification::centred);
+ g.setColour(cream.withAlpha(.8f));g.setFont(juce::Font(10,juce::Font::bold));g.drawText("MICROPHONE CHANNELS",42,102,300,18,juce::Justification::left);g.drawText("FADER BALLISTICS & DOMINANCE",875,102,210,18,juce::Justification::centred);
 }
 void AutoAiutoAudioProcessorEditor::resized(){
  for(int i=0;i<8;++i){int x=39+i*100;channelLabels[i].setBounds(x,142,88,22);meters[i].setBounds(x+6,176,76,230);}
