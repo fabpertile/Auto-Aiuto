@@ -5,334 +5,126 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-static juce::AudioProcessorValueTreeState::ParameterLayout makeParams() {
+namespace {
+juce::AudioProcessorValueTreeState::ParameterLayout makeParams() {
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> p;
-    // Four-stage fader ballistics. Existing Attack/Release IDs are retained
-    // so previously saved settings remain associated with those controls.
-    p.push_back(std::make_unique<juce::AudioParameterFloat>("gainAttack", "Attack", juce::NormalisableRange<float>(1.0f,1000.0f,1.0f),80.0f,"ms"));
-    p.push_back(std::make_unique<juce::AudioParameterFloat>("hold", "Hold", juce::NormalisableRange<float>(0.0f,2000.0f,1.0f),150.0f,"ms"));
-    p.push_back(std::make_unique<juce::AudioParameterFloat>("decay", "Decay", juce::NormalisableRange<float>(1.0f,3000.0f,1.0f),350.0f,"ms"));
-    p.push_back(std::make_unique<juce::AudioParameterFloat>("gainRelease", "Release", juce::NormalisableRange<float>(1.0f,5000.0f,1.0f),800.0f,"ms"));
-    p.push_back(std::make_unique<juce::AudioParameterFloat>("maxatt", "Max attenuation", juce::NormalisableRange<float>(6.0f,80.0f,0.5f),80.0f,"dB"));
-    p.push_back(std::make_unique<juce::AudioParameterFloat>("selectivity", "Selectivity", juce::NormalisableRange<float>(0.0f,40.0f,0.1f),1.0f,"dB"));
-    // Per-microphone preference: 100% is neutral, 200% doubles the channel's
-    // contribution to the gain-sharing calculation, and 0% excludes it.
-    for (int i = 0; i < 8; ++i) {
-        const auto id = "weight" + juce::String(i + 1);
-        const auto name = "Mic " + juce::String(i + 1) + " Weight";
-        p.push_back(std::make_unique<juce::AudioParameterFloat>(
-            id, name, juce::NormalisableRange<float>(0.0f,200.0f,1.0f),100.0f,"%"));
-        p.push_back(std::make_unique<juce::AudioParameterBool>(
-            "mute" + juce::String(i + 1), "Mic " + juce::String(i + 1) + " Mute", false));
-    }
-    p.push_back(std::make_unique<juce::AudioParameterFloat>("trim", "Input trim", juce::NormalisableRange<float>(-12.0f,12.0f,0.1f),0.0f,"dB"));
-    p.push_back(std::make_unique<juce::AudioParameterBool>("enabled", "Transmit automation to host", false));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>("attack","Attack",juce::NormalisableRange<float>(1,500,1),20,"ms"));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>("hold","Hold",juce::NormalisableRange<float>(0,1500,1),180,"ms"));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>("decay","Decay",juce::NormalisableRange<float>(1,1500,1),120,"ms"));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>("release","Release",juce::NormalisableRange<float>(1,3000,1),350,"ms"));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>("maxAttenuation","Max Attenuation",juce::NormalisableRange<float>(6,80,0.5f),80,"dB"));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>("selectivity","Selectivity",juce::NormalisableRange<float>(0,40,0.1f),6,"dB"));
+    p.push_back(std::make_unique<juce::AudioParameterBool>("enabled","Transmit automation",false));
     return {p.begin(),p.end()};
 }
-
-// Inverse calibration of this Nuendo 15 fader's MIDI CC response.
-// Each pair is {fader level in dB, MIDI CC value}. The -60 dB endpoint
-// deliberately maps to CC 0 (Nuendo's hard-silence position); the measured
-// finite points are interpolated between without assuming a linear fader law.
-static int nuendoCcForAttenuation(float attenuationDb)
-{
+int nuendoCcForDb(float db) {
     struct Point { float db; int cc; };
-    static constexpr Point curve[] = {
-        {-70.0f, 0},
-        {-49.3f, 6},
-        {-32.3f, 16},
-        {-21.9f, 29},
-        {-16.3f, 40},
-        {-10.5f, 56},
-        {-4.97f, 76},
-        {0.0f, 100}
-    };
-
-    const float db = juce::jlimit(-70.0f, 0.0f, attenuationDb);
-    for (size_t i = 1; i < std::size(curve); ++i)
-    {
-        if (db <= curve[i].db)
-        {
-            const auto& lower = curve[i - 1];
-            const auto& upper = curve[i];
-            const float proportion = (db - lower.db) / (upper.db - lower.db);
-            return juce::jlimit(0, 100,
-                (int)std::lround(lower.cc + proportion * (upper.cc - lower.cc)));
-        }
+    static constexpr Point curve[]={{-70,0},{-49.3f,6},{-32.3f,16},{-21.9f,29},{-16.3f,40},{-10.5f,56},{-4.97f,76},{0,100}};
+    db=juce::jlimit(-70.0f,0.0f,db);
+    for(size_t i=1;i<std::size(curve);++i) if(db<=curve[i].db) {
+        const auto& a=curve[i-1]; const auto& b=curve[i];
+        return juce::jlimit(0,100,(int)std::lround(a.cc+(db-a.db)/(b.db-a.db)*(b.cc-a.cc)));
     }
     return 100;
 }
+float coeff(double sr,float ms) { return std::exp(-1.0f/(float(sr)*juce::jmax(1.0f,ms)*0.001f)); }
+}
 
 AutoAiutoAudioProcessor::AutoAiutoAudioProcessor()
-: AudioProcessor(BusesProperties()
-    .withInput("Microphones 1-8", juce::AudioChannelSet::discreteChannels(8), true)
-    .withOutput("Audio Pass-through 1-8", juce::AudioChannelSet::discreteChannels(8), true)),
-  parameters(*this,nullptr,"AUTOAIUTO",makeParams())
-{
-}
-
+: AudioProcessor(BusesProperties().withInput("Microphones 1-8",juce::AudioChannelSet::discreteChannels(8),true)
+ .withOutput("Audio Pass-through 1-8",juce::AudioChannelSet::discreteChannels(8),true)),
+ parameters(*this,nullptr,"AUTOAIUTO",makeParams()) {}
+AutoAiutoAudioProcessor::~AutoAiutoAudioProcessor(){ releaseResources(); }
 bool AutoAiutoAudioProcessor::isBusesLayoutSupported(const BusesLayout& l) const {
-    return l.getMainInputChannelSet().size()==8 &&
-           l.getMainOutputChannelSet().size()==8;
+ return l.getMainInputChannelSet().size()==8 && l.getMainOutputChannelSet().size()==8;
 }
-
 void AutoAiutoAudioProcessor::prepareToPlay(double sr,int) {
-    sampleRate=sr;
-    envelope.fill(0);
-    gainDb.fill(0);
-    smoothedGainDb.fill(0);
-    holdRemainingSamples.fill(0);
-    holdActive.fill(false);
-    yielding.fill(false);
-    samplesUntilNextSend=0;
-    wasEnabled=false;
-    dominantChannel=-1;
-
-    if (bridgeSocket >= 0)
-        ::close(bridgeSocket);
-
-    bridgeSocket = ::socket(AF_INET, SOCK_DGRAM, 0);
-    if (bridgeSocket >= 0) {
-        const int flags = fcntl(bridgeSocket, F_GETFL, 0);
-        fcntl(bridgeSocket, F_SETFL, flags | O_NONBLOCK);
-    }
+ sampleRate=sr; detector.fill(0); gainDb.fill(-80); smoothedGainDb.fill(-80);
+ holdSamples.fill(0); holding.fill(false); dominantChannel=-1;
+ samplesUntilNextSend=0; wasEnabled=false;
+ if(bridgeSocket>=0) ::close(bridgeSocket);
+ bridgeSocket=::socket(AF_INET,SOCK_DGRAM,0);
+ if(bridgeSocket>=0){int f=fcntl(bridgeSocket,F_GETFL,0);fcntl(bridgeSocket,F_SETFL,f|O_NONBLOCK);}
 }
-
-AutoAiutoAudioProcessor::~AutoAiutoAudioProcessor() {
-    releaseResources();
-}
-
-void AutoAiutoAudioProcessor::releaseResources() {
-    if (bridgeSocket >= 0) {
-        ::close(bridgeSocket);
-        bridgeSocket = -1;
-    }
-}
-
+void AutoAiutoAudioProcessor::releaseResources(){if(bridgeSocket>=0){::close(bridgeSocket);bridgeSocket=-1;}}
 void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce::MidiBuffer& midi) {
-    juce::ignoreUnused(midi);
-    juce::ScopedNoDenormals noDenormals;
-
-    const int n=audio.getNumSamples();
-    if(audio.getNumChannels()<8 || n==0)
-        return;
-
-    const float attackMs=parameters.getRawParameterValue("gainAttack")->load();
-    const float holdMs=parameters.getRawParameterValue("hold")->load();
-    const float decayMs=parameters.getRawParameterValue("decay")->load();
-    const float releaseMs=parameters.getRawParameterValue("gainRelease")->load();
-    const float maxAtt=parameters.getRawParameterValue("maxatt")->load();
-    const float selectivityDb=parameters.getRawParameterValue("selectivity")->load();
-    const float trim=juce::Decibels::decibelsToGain(parameters.getRawParameterValue("trim")->load());
-    const bool enabled=parameters.getRawParameterValue("enabled")->load()>0.5f;
-
-    const auto coefficientForMs = [this](float ms)
-    {
-        return std::exp(-1.0f/(float(sampleRate)*ms*0.001f));
-    };
-    const float attackCoeff=coefficientForMs(attackMs);
-    const float decayCoeff=coefficientForMs(decayMs);
-    const float releaseCoeff=coefficientForMs(releaseMs);
-
-    std::array<float,8> activity{};
-    std::array<float,8> weightedActivity{};
-    float sum=0.0f;
-
-    // Analyse each pre-fader input independently. Audio samples are never modified.
-    for(int c=0;c<8;++c) {
-        float peak=0.0f;
-        const float* x=audio.getReadPointer(c);
-        for(int i=0;i<n;++i)
-            peak=std::max(peak,std::abs(x[i]*trim));
-
-        // Use the measured block peak directly. Fader ballistics do not
-        // smooth or gate the detector, so gain share follows signal strength.
-        envelope[(size_t)c]=peak;
-        activity[(size_t)c]=peak;
-        const auto weightId = "weight" + juce::String(c + 1);
-        const auto muteId = "mute" + juce::String(c + 1);
-        const float weight = parameters.getRawParameterValue(weightId)->load() * 0.01f;
-        const bool muted = parameters.getRawParameterValue(muteId)->load() > 0.5f;
-        weightedActivity[(size_t)c] = muted ? 0.0f : activity[(size_t)c] * weight;
-        sum += weightedActivity[(size_t)c];
-    }
-
-    // Dominance follows measured signal level, with per-mic Weight applied.
-    // Retain the incumbent until a challenger exceeds it by 1.5 dB.
-    constexpr float takeoverMarginDb = 1.5f;
-    constexpr float tinyLevel = 1.0e-8f;
-    int strongestChannel = -1;
-    float strongestLevel = 0.0f;
-    for (int c = 0; c < 8; ++c)
-        if (weightedActivity[(size_t)c] > strongestLevel) {
-            strongestLevel = weightedActivity[(size_t)c];
-            strongestChannel = c;
-        }
-
-    if (strongestChannel < 0 || strongestLevel <= tinyLevel)
-        dominantChannel = -1;
-    else {
-        const bool incumbentValid = dominantChannel >= 0 && dominantChannel < 8 &&
-            weightedActivity[(size_t)dominantChannel] > tinyLevel;
-        if (!incumbentValid)
-            dominantChannel = strongestChannel;
-        else if (strongestChannel != dominantChannel) {
-            const float incumbentDb = juce::Decibels::gainToDecibels(weightedActivity[(size_t)dominantChannel]);
-            const float challengerDb = juce::Decibels::gainToDecibels(strongestLevel);
-            if (challengerDb > incumbentDb + takeoverMarginDb)
-                dominantChannel = strongestChannel;
-        }
-    }
-
-    // Selectivity defines which microphones qualify as co-dominant by
-    // comparison with the strongest microphone. Qualification is binary:
-    // every qualifying microphone is held at 0 dB; every other microphone
-    // targets Max Attenuation. There is deliberately no proportional gain
-    // sharing, so adding another co-dominant mic never pulls this mic down.
-    std::array<bool,8> isDominant{};
-    if (dominantChannel >= 0) {
-        const float leaderLevel = weightedActivity[(size_t)dominantChannel];
-        const float cohortFloor = leaderLevel * juce::Decibels::decibelsToGain(-selectivityDb);
-        for (int c = 0; c < 8; ++c) {
-            const float level = weightedActivity[(size_t)c];
-            if (level > tinyLevel && level >= cohortFloor)
-                isDominant[(size_t)c] = true;
-        }
-    }
-
-    unsigned char bridgePacket[12] = {
-        0x41, 0x41, 0x49, static_cast<unsigned char>(enabled ? '1' : '0'),
-        0,0,0,0,0,0,0,0
-    };
-
-    // Binary gain rule: every dominant/co-dominant mic targets exactly 0 dB.
-    // Every non-dominant mic targets the selected maximum attenuation.
-    // The fader's Attack/Hold/Decay settings shape transitions between states;
-    // they do not alter the steady-state target.
-    std::array<float,8> targetDbByChannel{};
-    std::array<bool,8> opening{};
-    for (int c = 0; c < 8; ++c) {
-        const float targetDb = isDominant[(size_t)c] ? 0.0f : -maxAtt;
-        targetDbByChannel[(size_t)c] = targetDb;
-        opening[(size_t)c] = targetDb > smoothedGainDb[(size_t)c] + 0.01f;
-    }
-
-    // On the first enabled block, synchronise conservatively. Never open a
-    // fader merely because automation has just been enabled.
-    const bool justEnabled=enabled && !wasEnabled;
-    for(int c=0;c<8;++c) {
-        const size_t channel=(size_t)c;
-        const float targetDb=targetDbByChannel[channel];
-        const float currentDb=smoothedGainDb[channel];
-        bool anotherFaderOpening=false;
-        for (int other=0;other<8;++other)
-            if (other!=c && opening[(size_t)other])
-                anotherFaderOpening=true;
-
-        if (justEnabled)
-        {
-            smoothedGainDb[channel]=std::min(currentDb,targetDb);
-            holdRemainingSamples[channel]=0;
-            holdActive[channel]=false;
-            yielding[channel]=false;
-        }
-        else if (targetDb>=currentDb)
-        {
-            // This microphone is opening. It is not yielding to another mic.
-            holdRemainingSamples[channel]=0;
-            holdActive[channel]=false;
-            yielding[channel]=false;
-            smoothedGainDb[channel]=targetDb+(currentDb-targetDb)*std::pow(attackCoeff,(float)n);
-        }
-        else
-        {
-            // A microphone outside the dominant cohort must yield whenever
-            // an active dominant cohort exists. Do not wait for a dominant
-            // fader to visibly open: the leader may already be at 0 dB.
-            // Dominant-cohort members still retain their gain through breaths
-            // unless another channel is actually opening.
-            if (dominantChannel >= 0 && !isDominant[channel])
-                yielding[channel]=true;
-            else if (anotherFaderOpening)
-                yielding[channel]=true;
-
-            if (sum<=1.0e-12f)
-            {
-                // When the entire array is inactive, Release returns all faders
-                // to their resting attenuation. A breath on one mic is not this.
-                holdRemainingSamples[channel]=0;
-                holdActive[channel]=false;
-                yielding[channel]=false;
-                smoothedGainDb[channel]=targetDb+(currentDb-targetDb)*std::pow(releaseCoeff,(float)n);
-            }
-            else if (yielding[channel])
-            {
-                if (!holdActive[channel])
-                {
-                    holdRemainingSamples[channel]=static_cast<int64_t>(std::llround(sampleRate*holdMs*0.001));
-                    holdActive[channel]=true;
-                }
-                if (holdRemainingSamples[channel]>0)
-                    holdRemainingSamples[channel]=std::max<int64_t>(0,holdRemainingSamples[channel]-n);
-                else
-                    smoothedGainDb[channel]=targetDb+(currentDb-targetDb)*std::pow(decayCoeff,(float)n);
-            }
-            else
-            {
-                // No other microphone has taken over: preserve this fader,
-                // including through short pauses and breaths.
-                holdRemainingSamples[channel]=0;
-                holdActive[channel]=false;
-            }
-        }
-        gainDb[channel]=smoothedGainDb[channel];
-
-        // Convert target attenuation through the measured Nuendo fader curve.
-        // CC 100 is 0 dB; CC 0 is the hard-silence endpoint.
-        const int value=nuendoCcForAttenuation(gainDb[channel]);
-        bridgePacket[4+c]=static_cast<unsigned char>(value);
-    }
-
-    // Limit the control stream to 30 updates per second. Send a disable packet once
-    // when automation is switched off so the bridge resets its change filter.
-    if(bridgeSocket>=0) {
-        const bool shouldSend = enabled ? (samplesUntilNextSend<=0) : wasEnabled;
-        if(shouldSend) {
-            sockaddr_in destination{};
-            destination.sin_family=AF_INET;
-            destination.sin_port=htons(49321);
-            destination.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
-            ::sendto(bridgeSocket,bridgePacket,sizeof(bridgePacket),0,
-                     reinterpret_cast<sockaddr*>(&destination),sizeof(destination));
-            samplesUntilNextSend=std::max(1,(int)std::round(sampleRate/30.0));
-        }
-    }
-
-    samplesUntilNextSend-=n;
-    wasEnabled=enabled;
-
-    // Intentionally no audio writes: the eight-channel signal passes through unchanged.
+ juce::ignoreUnused(midi); juce::ScopedNoDenormals noDenormals;
+ const int n=audio.getNumSamples(); if(n<=0||audio.getNumChannels()<8)return;
+ const float attack=parameters.getRawParameterValue("attack")->load();
+ const float holdMs=parameters.getRawParameterValue("hold")->load();
+ const float decay=parameters.getRawParameterValue("decay")->load();
+ const float release=parameters.getRawParameterValue("release")->load();
+ const float maxAtt=parameters.getRawParameterValue("maxAttenuation")->load();
+ const float selectivity=parameters.getRawParameterValue("selectivity")->load();
+ const bool enabled=parameters.getRawParameterValue("enabled")->load()>0.5f;
+ const float attackC=coeff(sampleRate,attack), releaseC=coeff(sampleRate,release);
+ std::array<float,8> levels{};
+ constexpr float floorLevel=1.0e-7f;
+ for(int c=0;c<8;++c) {
+   const float* x=audio.getReadPointer(c); double energy=0.0;
+   for(int i=0;i<n;++i) energy+=(double)x[i]*x[i];
+   const float rms=(float)std::sqrt(energy/(double)n);
+   const float cff=rms>detector[(size_t)c]?attackC:releaseC;
+   detector[(size_t)c]=rms+(detector[(size_t)c]-rms)*std::pow(cff,(float)n);
+   levels[(size_t)c]=detector[(size_t)c];
+ }
+ int strongest=-1; float strongestLevel=floorLevel;
+ for(int c=0;c<8;++c) if(levels[(size_t)c]>strongestLevel){strongest=c;strongestLevel=levels[(size_t)c];}
+ if(strongest>=0) {
+   if(dominantChannel<0 || levels[(size_t)dominantChannel]<=floorLevel) dominantChannel=strongest;
+   else if(strongest!=dominantChannel) {
+     const float incumbent=levels[(size_t)dominantChannel];
+     if(strongestLevel>incumbent*1.12201845f) dominantChannel=strongest; // 1 dB takeover hysteresis
+   }
+ }
+ std::array<bool,8> cohort{};
+ if(dominantChannel>=0 && levels[(size_t)dominantChannel]>floorLevel) {
+   const float threshold=levels[(size_t)dominantChannel]*juce::Decibels::decibelsToGain(-selectivity);
+   for(int c=0;c<8;++c) cohort[(size_t)c]=levels[(size_t)c]>floorLevel && levels[(size_t)c]>=threshold;
+ }
+ int cohortCount=0; for(bool b:cohort) if(b)++cohortCount;
+ const float sharedDb=cohortCount>0 ? -10.0f*std::log10((float)cohortCount) : -maxAtt;
+ unsigned char packet[12]={0x41,0x41,0x49,static_cast<unsigned char>(enabled?'1':'0'),0,0,0,0,0,0,0,0};
+ const bool justEnabled=enabled&&!wasEnabled;
+ for(int c=0;c<8;++c) {
+   const size_t k=(size_t)c;
+   const float target=cohort[k]?sharedDb:-maxAtt;
+   const float current=smoothedGainDb[k];
+   if(cohort[k]) {
+     holding[k]=false; holdSamples[k]=0;
+     const float cff=coeff(sampleRate,attack);
+     smoothedGainDb[k]=target+(current-target)*std::pow(cff,(float)n);
+   } else if(justEnabled) {
+     smoothedGainDb[k]=std::min(current,target); holding[k]=false; holdSamples[k]=0;
+   } else if(dominantChannel>=0 && current>target+0.05f) {
+     if(!holding[k]) { holding[k]=true; holdSamples[k]=(int64_t)std::llround(sampleRate*holdMs*0.001); }
+     if(holdSamples[k]>0) holdSamples[k]=juce::jmax<int64_t>(0,holdSamples[k]-n);
+     else {
+       const float cff=coeff(sampleRate,decay);
+       smoothedGainDb[k]=target+(current-target)*std::pow(cff,(float)n);
+     }
+   } else {
+     holding[k]=false; holdSamples[k]=0;
+     const float cff=coeff(sampleRate,release);
+     smoothedGainDb[k]=target+(current-target)*std::pow(cff,(float)n);
+   }
+   gainDb[k]=smoothedGainDb[k];
+   packet[4+c]=(unsigned char)nuendoCcForDb(gainDb[k]);
+ }
+ if(bridgeSocket>=0) {
+   const bool send=enabled?(samplesUntilNextSend<=0):wasEnabled;
+   if(send) {
+     sockaddr_in dest{}; dest.sin_family=AF_INET; dest.sin_port=htons(49321); dest.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+     ::sendto(bridgeSocket,packet,sizeof(packet),0,(sockaddr*)&dest,sizeof(dest));
+     samplesUntilNextSend=juce::jmax(1,(int)std::round(sampleRate/30.0));
+   }
+ }
+ samplesUntilNextSend-=n; wasEnabled=enabled;
+ // Audio is intentionally untouched: the plug-in generates fader automation only.
 }
-
-std::array<float,8> AutoAiutoAudioProcessor::getActivity() const { return envelope; }
-std::array<float,8> AutoAiutoAudioProcessor::getGainDb() const { return gainDb; }
-
-void AutoAiutoAudioProcessor::getStateInformation(juce::MemoryBlock& d) {
-    auto s=parameters.copyState();
-    std::unique_ptr<juce::XmlElement> x(s.createXml());
-    copyXmlToBinary(*x,d);
-}
-
-void AutoAiutoAudioProcessor::setStateInformation(const void* d,int size) {
-    std::unique_ptr<juce::XmlElement> x(getXmlFromBinary(d,size));
-    if(x && x->hasTagName(parameters.state.getType()))
-        parameters.replaceState(juce::ValueTree::fromXml(*x));
-}
-
-juce::AudioProcessorEditor* AutoAiutoAudioProcessor::createEditor() {
-    return new AutoAiutoAudioProcessorEditor(*this);
-}
-
-juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() {
-    return new AutoAiutoAudioProcessor();
-}
+std::array<float,8> AutoAiutoAudioProcessor::getActivity() const{return detector;}
+std::array<float,8> AutoAiutoAudioProcessor::getGainDb() const{return gainDb;}
+void AutoAiutoAudioProcessor::getStateInformation(juce::MemoryBlock& d){auto s=parameters.copyState();std::unique_ptr<juce::XmlElement>x(s.createXml());copyXmlToBinary(*x,d);}
+void AutoAiutoAudioProcessor::setStateInformation(const void*d,int size){std::unique_ptr<juce::XmlElement>x(getXmlFromBinary(d,size));if(x&&x->hasTagName(parameters.state.getType()))parameters.replaceState(juce::ValueTree::fromXml(*x));}
+juce::AudioProcessorEditor* AutoAiutoAudioProcessor::createEditor(){return new AutoAiutoAudioProcessorEditor(*this);}
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter(){return new AutoAiutoAudioProcessor();}
