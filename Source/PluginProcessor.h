@@ -28,8 +28,14 @@ public:
     juce::AudioProcessorValueTreeState parameters;
     std::array<float,8> getActivity() const;
     std::array<float,8> getGainDb() const;
+    // Diagnostics: the CC value last computed for each mic and whether the
+    // mic is currently in the dominant/co-dominant cohort.
+    std::array<int,8> getSentCc() const;
+    std::array<bool,8> getDominantFlags() const;
 private:
     std::array<float,8> envelope{}, gainDb{}, smoothedGainDb{};
+    std::array<int,8> sentCc{};
+    std::array<bool,8> dominantFlags{};
     std::array<int64_t,8> holdRemainingSamples{};
     std::array<bool,8> holdActive{}, yielding{};
     int dominantChannel = -1;

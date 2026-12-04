@@ -90,7 +90,7 @@ int main()
         if (count == 12 && packet[0] == 'A' && packet[1] == 'A' && packet[2] == 'I')
         {
             if (!reportedUdp) {
-                std::printf("Receiving AUTO AIUTO control data on UDP 49321.\\n");
+                std::printf("Receiving AUTO AIUTO control data on UDP 49321.\n");
                 reportedUdp = true;
             }
             if (packet[3] == '0') {
@@ -130,7 +130,10 @@ int main()
             }
             if (hasChanges && midiPacket != nullptr) {
                 const OSStatus sendStatus = MIDISend(output, destination, &packetList);
-                std::printf("MIDI send: %s (status %d).\\n", sendStatus == noErr ? "success" : "FAILED", (int) sendStatus);
+                std::printf("MIDI send: %s (status %d). CC7 on ch1-8: %d %d %d %d %d %d %d %d\n",
+                            sendStatus == noErr ? "success" : "FAILED", (int) sendStatus,
+                            lastValues[0], lastValues[1], lastValues[2], lastValues[3],
+                            lastValues[4], lastValues[5], lastValues[6], lastValues[7]);
             }
         }
         else if (count < 0)

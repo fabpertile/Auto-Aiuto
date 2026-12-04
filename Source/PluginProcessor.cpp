@@ -81,6 +81,8 @@ void AutoAiutoAudioProcessor::prepareToPlay(double sr,int) {
     envelope.fill(0);
     gainDb.fill(0);
     smoothedGainDb.fill(0);
+    sentCc.fill(100);
+    dominantFlags.fill(false);
     holdRemainingSamples.fill(0);
     holdActive.fill(false);
     yielding.fill(false);
@@ -291,6 +293,8 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
         // CC 100 is 0 dB; CC 0 is the hard-silence endpoint.
         const int value=nuendoCcForAttenuation(gainDb[channel]);
         bridgePacket[4+c]=static_cast<unsigned char>(value);
+        sentCc[channel]=value;
+        dominantFlags[channel]=isDominant[channel];
     }
 
     // Limit the control stream to 30 updates per second. Send a disable packet once
@@ -316,6 +320,8 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
 
 std::array<float,8> AutoAiutoAudioProcessor::getActivity() const { return envelope; }
 std::array<float,8> AutoAiutoAudioProcessor::getGainDb() const { return gainDb; }
+std::array<int,8> AutoAiutoAudioProcessor::getSentCc() const { return sentCc; }
+std::array<bool,8> AutoAiutoAudioProcessor::getDominantFlags() const { return dominantFlags; }
 
 void AutoAiutoAudioProcessor::getStateInformation(juce::MemoryBlock& d) {
     auto s=parameters.copyState();

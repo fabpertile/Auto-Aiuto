@@ -283,6 +283,14 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
         weightValues[(size_t)i].setColour(juce::Label::textColourId, cream);
         addAndMakeVisible(weightValues[(size_t)i]);
 
+        // Diagnostic readout: gain the DSP computed for this mic and the CC
+        // value it is sending. Amber text means the mic is in the dominant cohort.
+        gainReadouts[(size_t)i].setText("--", juce::dontSendNotification);
+        gainReadouts[(size_t)i].setJustificationType(juce::Justification::centred);
+        gainReadouts[(size_t)i].setFont(juce::Font(10.0f, juce::Font::bold));
+        gainReadouts[(size_t)i].setColour(juce::Label::textColourId, mutedCream);
+        addAndMakeVisible(gainReadouts[(size_t)i]);
+
         auto& mute = muteButtons[(size_t)i];
         mute.setButtonText("MUTE");
         mute.setClickingTogglesState(true);
@@ -368,6 +376,7 @@ void AutoAiutoAudioProcessorEditor::resized()
         meters[(size_t)i].setBounds(x + 7, 145, 80, 125);
         weights[(size_t)i].setBounds(x + 25, 285, 50, 205);
         weightValues[(size_t)i].setBounds(x + 24, 492, 52, 22);
+        gainReadouts[(size_t)i].setBounds(x, 518, 94, 22);
         muteButtons[(size_t)i].setBounds(x + 8, 548, 82, 34);
     }
 
@@ -388,6 +397,15 @@ void AutoAiutoAudioProcessorEditor::resized()
 void AutoAiutoAudioProcessorEditor::timerCallback()
 {
     const auto activity = processor.getActivity();
+    const auto gains = processor.getGainDb();
+    const auto ccs = processor.getSentCc();
+    const auto dominant = processor.getDominantFlags();
     for (int i = 0; i < 8; ++i)
-        meters[(size_t)i].setLevel(activity[(size_t)i]);
+    {
+        const auto channel = (size_t)i;
+        meters[channel].setLevel(activity[channel]);
+        gainReadouts[channel].setText(juce::String(gains[channel], 1) + " dB  CC" + juce::String(ccs[channel]),
+                                      juce::dontSendNotification);
+        gainReadouts[channel].setColour(juce::Label::textColourId, dominant[channel] ? amber : mutedCream);
+    }
 }
