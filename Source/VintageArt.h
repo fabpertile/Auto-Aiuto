@@ -8,6 +8,16 @@
 // Procedural artwork for the AUTO AIUTO editor: a hammertone relic-paint panel,
 // fluted bakelite knobs, LED bar meters and fader caps. Everything is drawn with
 // juce::Graphics or written into a juce::Image, so there are no image assets.
+#ifndef HT_CELL
+#define HT_CELL 36.0f
+#define HT_K 6.0f
+#define HT_AMP 8.0f
+#define HT_FINE 0.0f
+#define HT_RELIEF 0.30f
+#define HT_POW 22.0f
+#define HT_SPEC 0.30f
+#endif
+
 namespace vintage
 {
 constexpr float kPi = 3.14159265358979f;
@@ -126,12 +136,12 @@ inline juce::Image makeHammertonePanel(int logicalW, int logicalH, float scale)
 
     // 1. Height field: overlapping round hammer dimples (spherical bowls, soft
     //    crease where two strikes meet) plus a very fine orange-peel ripple.
-    WorleyLayer strikes(W, H, 24.0f * scale, 11u);
-    WorleyLayer strikes2(W, H, 11.0f * scale, 23u);
+    WorleyLayer strikes(W, H, HT_CELL * scale, 11u);
+    WorleyLayer strikes2(W, H, 0.45f * HT_CELL * scale, 23u);
     auto dimple = [](const WorleyLayer& layer, float x, float y)
     {
         const int ix = (int) (x / layer.cs), iy = (int) (y / layer.cs);
-        float best = 0.0f;
+        float acc = 0.0f;
         for (int dj = 0; dj <= 2; ++dj)
             for (int di = 0; di <= 2; ++di)
             {
@@ -139,9 +149,9 @@ inline juce::Image makeHammertonePanel(int logicalW, int logicalH, float scale)
                 const float dx = layer.fx[k] - x, dy = layer.fy[k] - y;
                 const float r = (0.62f + 0.38f * layer.fid[k]) * layer.cs;
                 const float q = (dx * dx + dy * dy) / (r * r);
-                if (q < 1.0f) best = std::max(best, std::sqrt(1.0f - q));
+                if (q < 1.0f) { const float d = std::sqrt(1.0f - q); acc += std::exp(HT_K * d) - 1.0f; }
             }
-        return best;
+        return std::log(1.0f + acc) / HT_K;
     };
 
     std::vector<float> height((size_t) W * (size_t) H);
@@ -149,7 +159,7 @@ inline juce::Image makeHammertonePanel(int logicalW, int logicalH, float scale)
         for (int x = 0; x < W; ++x)
         {
             const float px = (float) x + 0.5f, py = (float) y + 0.5f;
-            height[(size_t) y * (size_t) W + (size_t) x] = 7.0f * dimple(strikes, px, py) + 2.0f * dimple(strikes2, px, py);
+            height[(size_t) y * (size_t) W + (size_t) x] = HT_AMP * dimple(strikes, px, py) + HT_FINE * dimple(strikes2, px, py);
         }
     {   // light blur removes pixel-level aliasing at dimple rims
         std::vector<float> tmp(height.size());
@@ -183,7 +193,7 @@ inline juce::Image makeHammertonePanel(int logicalW, int logicalH, float scale)
     const float Lx = -0.52f / lightLen, Ly = -0.62f / lightLen, Lz = 0.59f / lightLen;
     const float hLen = std::sqrt(Lx * Lx + Ly * Ly + (Lz + 1.0f) * (Lz + 1.0f));
     const float Hx = Lx / hLen, Hy = Ly / hLen, Hz = (Lz + 1.0f) / hLen;
-    const float relief = 0.4f * scale;   // height is in logical px; gradient is per physical px   // slope gain, kept constant in logical units
+    const float relief = HT_RELIEF * scale;   // height is in logical px; gradient is per physical px   // slope gain, kept constant in logical units
 
     juce::Image::BitmapData bits(img, juce::Image::BitmapData::writeOnly);
     for (int y = 0; y < H; ++y)
@@ -217,7 +227,7 @@ inline juce::Image makeHammertonePanel(int logicalW, int logicalH, float scale)
             const float nx = -gx * nl, ny = -gy * nl, nz = nl;
             const float diffuse = nx * Lx + ny * Ly + nz * Lz;
             const float shade = std::min(std::max(1.0f + 1.5f * (diffuse - Lz), 0.5f), 1.65f);
-            const float spec = std::pow(std::max(0.0f, nx * Hx + ny * Hy + nz * Hz), 48.0f) * 0.38f;
+            const float spec = std::pow(std::max(0.0f, nx * Hx + ny * Hy + nz * Hz), HT_POW) * HT_SPEC;
 
             // Olive paint with slow tonal drift.
             const float low = tonLow.at(px, py), mid = tonMid.at(px, py);
