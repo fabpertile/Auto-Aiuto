@@ -15,6 +15,9 @@ static juce::AudioProcessorValueTreeState::ParameterLayout makeParams() {
     p.push_back(std::make_unique<juce::AudioParameterFloat>("gainRelease", "Release", juce::NormalisableRange<float>(1.0f,5000.0f,1.0f),800.0f,"ms"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("maxatt", "Max attenuation", juce::NormalisableRange<float>(6.0f,80.0f,0.5f),80.0f,"dB"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("selectivity", "Selectivity", juce::NormalisableRange<float>(0.0f,40.0f,0.1f),1.0f,"dB"));
+    // Below this detector level the dominant cohort is limited to a single mic.
+    // The bottom of the range (-60) switches the limit off.
+    p.push_back(std::make_unique<juce::AudioParameterFloat>("singleBelow", "Single mic below", juce::NormalisableRange<float>(-60.0f,-6.0f,0.5f),-24.0f,"dBFS"));
     // Per-microphone preference: 100% is neutral, 200% doubles the channel's
     // contribution to the gain-sharing calculation, and 0% excludes it.
     for (int i = 0; i < 8; ++i) {
@@ -82,7 +85,10 @@ void AutoAiutoAudioProcessor::prepareToPlay(double sr,int) {
     // calls; they only reset when the sample rate changes.
     for(auto& detector:detectors)
         detector.prepare(sr);
-    arrayIdleSamples=0;
+    for(auto& filter:speechFilters)
+        filter.prepare(sr);
+    arbiter.prepare(sr);
+    voteScores.fill(0);
     envelope.fill(0);
     gainDb.fill(0);
     smoothedGainDb.fill(0);
@@ -93,7 +99,6 @@ void AutoAiutoAudioProcessor::prepareToPlay(double sr,int) {
     yielding.fill(false);
     samplesUntilNextSend=0;
     wasEnabled=false;
-    dominantChannel=-1;
 
     if (bridgeSocket >= 0)
         ::close(bridgeSocket);
@@ -130,6 +135,7 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
     const float releaseMs=parameters.getRawParameterValue("gainRelease")->load();
     const float maxAtt=parameters.getRawParameterValue("maxatt")->load();
     const float selectivityDb=parameters.getRawParameterValue("selectivity")->load();
+    const float singleBelowDbfs=parameters.getRawParameterValue("singleBelow")->load();
     const float trim=juce::Decibels::decibelsToGain(parameters.getRawParameterValue("trim")->load());
     const bool enabled=parameters.getRawParameterValue("enabled")->load()>0.5f;
 
@@ -144,15 +150,16 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
     constexpr float tinyLevel = 1.0e-8f;
     std::array<float,8> weightedActivity{};
     std::array<bool,8> active{};
-    bool anyActive=false;
 
     // Analyse each pre-fader input independently. Audio samples are never modified.
     for(int c=0;c<8;++c) {
         const size_t channel=(size_t)c;
         const float* x=audio.getReadPointer(c);
+        // The detector listens to a speech-band copy (HPF + 1-5 kHz emphasis); the
+        // audio itself is never touched.
         float sumSquares=0.0f;
         for(int i=0;i<n;++i) {
-            const float v=x[i]*trim;
+            const float v=speechFilters[channel].process(x[i]*trim);
             sumSquares+=v*v;
         }
 
@@ -169,65 +176,17 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
         const bool muted = parameters.getRawParameterValue(muteId)->load() > 0.5f;
         weightedActivity[channel] = muted ? 0.0f : envelope[channel] * weight;
         active[channel] = detectors[channel].isActive() && weightedActivity[channel] > tinyLevel;
-        anyActive = anyActive || active[channel];
     }
 
-    // Dominance follows the smoothed level of microphones whose gate is open,
-    // with per-mic Weight applied. Retain the incumbent until a challenger
-    // exceeds it by 1.5 dB.
-    constexpr float takeoverMarginDb = 1.5f;
-    constexpr double arrayIdleDelaySeconds = 1.5;
-    int strongestChannel = -1;
-    float strongestLevel = 0.0f;
-    for (int c = 0; c < 8; ++c)
-        if (active[(size_t)c] && weightedActivity[(size_t)c] > strongestLevel) {
-            strongestLevel = weightedActivity[(size_t)c];
-            strongestChannel = c;
-        }
-
-    if (anyActive) {
-        arrayIdleSamples = 0;
-        const bool incumbentValid = dominantChannel >= 0 && dominantChannel < 8 &&
-            active[(size_t)dominantChannel];
-        if (!incumbentValid)
-            dominantChannel = strongestChannel;
-        else if (strongestChannel != dominantChannel) {
-            const float incumbentDb = juce::Decibels::gainToDecibels(weightedActivity[(size_t)dominantChannel]);
-            const float challengerDb = juce::Decibels::gainToDecibels(strongestLevel);
-            if (challengerDb > incumbentDb + takeoverMarginDb)
-                dominantChannel = strongestChannel;
-        }
-    } else {
-        // No microphone is clearly active. Hold the last dominant microphone
-        // through breaths and short pauses. Only once the whole array has been
-        // idle for a while is dominance cleared, which lets Release return the
-        // faders to their resting attenuation.
-        arrayIdleSamples += n;
-        const bool leaderExcluded = dominantChannel >= 0 && dominantChannel < 8 &&
-            weightedActivity[(size_t)dominantChannel] <= tinyLevel;   // muted or Weight at 0%
-        if (leaderExcluded ||
-            arrayIdleSamples >= (int64_t)std::llround(sampleRate * arrayIdleDelaySeconds))
-            dominantChannel = -1;
-    }
-
-    // Selectivity defines which microphones qualify as co-dominant by
-    // comparison with the strongest microphone. Qualification is binary:
-    // every qualifying microphone is held at 0 dB; every other microphone
-    // targets Max Attenuation. There is deliberately no proportional gain
-    // sharing, so adding another co-dominant mic never pulls this mic down.
+    // Voting dominance: leaky-integrated votes pick the leader (no single-block
+    // flips); Selectivity and the Single-mic threshold shape the cohort.
+    DominanceArbiter::Settings settings;
+    settings.selectivityDb=selectivityDb;
+    settings.singleMicBelowDbfs=singleBelowDbfs;
     std::array<bool,8> isDominant{};
-    if (dominantChannel >= 0) {
-        const float leaderLevel = weightedActivity[(size_t)dominantChannel];
-        const float cohortFloor = leaderLevel * juce::Decibels::decibelsToGain(-selectivityDb);
-        for (int c = 0; c < 8; ++c) {
-            const float level = weightedActivity[(size_t)c];
-            if (active[(size_t)c] && level >= cohortFloor)
-                isDominant[(size_t)c] = true;
-        }
-        // The leader always stays in the cohort, including while it is being
-        // held through a pause.
-        isDominant[(size_t)dominantChannel] = true;
-    }
+    arbiter.process(weightedActivity,active,n,settings,isDominant);
+    dominantChannel=arbiter.leader();
+    voteScores=arbiter.voteScores();
 
     unsigned char bridgePacket[12] = {
         0x41, 0x41, 0x49, static_cast<unsigned char>(enabled ? '1' : '0'),
@@ -349,6 +308,7 @@ std::array<float,8> AutoAiutoAudioProcessor::getActivity() const { return envelo
 std::array<float,8> AutoAiutoAudioProcessor::getGainDb() const { return gainDb; }
 std::array<int,8> AutoAiutoAudioProcessor::getSentCc() const { return sentCc; }
 std::array<bool,8> AutoAiutoAudioProcessor::getDominantFlags() const { return dominantFlags; }
+std::array<float,8> AutoAiutoAudioProcessor::getVoteScores() const { return voteScores; }
 
 void AutoAiutoAudioProcessor::getStateInformation(juce::MemoryBlock& d) {
     auto s=parameters.copyState();

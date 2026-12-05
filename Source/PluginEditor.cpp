@@ -108,12 +108,12 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
 {
     setLookAndFeel(&vintageLook);
 
-    const juce::String ids[] = {"gainAttack", "hold", "decay", "gainRelease", "maxatt", "selectivity"};
-    const juce::String labels[] = {"ATTACK", "HOLD", "DECAY", "RELEASE", "MAX ATTENUATION", "SELECTIVITY"};
-    const double mins[] = {1, 0, 1, 1, 6, 0};
-    const double maxs[] = {1000, 2000, 3000, 5000, 80, 40};
+    const juce::String ids[] = {"gainAttack", "hold", "decay", "gainRelease", "maxatt", "selectivity", "singleBelow"};
+    const juce::String labels[] = {"ATTACK", "HOLD", "DECAY", "RELEASE", "MAX ATTENUATION", "SELECTIVITY", "SINGLE MIC BELOW"};
+    const double mins[] = {1, 0, 1, 1, 6, 0, -60};
+    const double maxs[] = {1000, 2000, 3000, 5000, 80, 40, -6};
 
-    for (int i = 0; i < 6; ++i)
+    for (int i = 0; i < 7; ++i)
     {
         auto& label = controlLabels[(size_t)i];
         label.setText(labels[i], juce::dontSendNotification);
@@ -126,10 +126,13 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
         addAndMakeVisible(slider);
         slider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
         slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 78, 20);
-        slider.setRange(mins[i], maxs[i]);
-        slider.setValue(processor.parameters.getRawParameterValue(ids[i])->load(), juce::dontSendNotification);
+        slider.setRange(mins[i], maxs[i], i == 6 ? 0.5 : 0.0);
         slider.setNumDecimalPlacesToDisplay(0);
-        slider.setTextValueSuffix(i >= 4 ? " dB" : " ms");
+        slider.setTextValueSuffix(i == 6 ? "" : (i >= 4 ? " dB" : " ms"));
+        if (i == 6)
+            slider.textFromValueFunction = [](double v) { return v <= -59.5 ? juce::String("OFF") : juce::String((int) std::round(v)) + " dBFS"; };
+        slider.setValue(processor.parameters.getRawParameterValue(ids[i])->load(), juce::dontSendNotification);
+        slider.updateText();
         slider.setColour(juce::Slider::rotarySliderFillColourId, brass);
         slider.onValueChange = [this, i, ids]
         {
@@ -216,6 +219,13 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
         gainReadouts[(size_t)i].setColour(juce::Label::textColourId, mutedCream);
         addAndMakeVisible(gainReadouts[(size_t)i]);
 
+        // Vote score: how consistently this mic has been the loudest (leaky ~200 ms).
+        voteReadouts[(size_t)i].setText("VOTE 0", juce::dontSendNotification);
+        voteReadouts[(size_t)i].setJustificationType(juce::Justification::centred);
+        voteReadouts[(size_t)i].setFont(juce::Font(9.5f, juce::Font::bold));
+        voteReadouts[(size_t)i].setColour(juce::Label::textColourId, mutedCream.withAlpha(0.85f));
+        addAndMakeVisible(voteReadouts[(size_t)i]);
+
         auto& mute = muteButtons[(size_t)i];
         mute.setButtonText("MUTE");
         mute.setClickingTogglesState(true);
@@ -231,7 +241,7 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
         addAndMakeVisible(mute);
     }
 
-    setSize(1120, 650);
+    setSize(1240, 650);
     startTimerHz(15);
 }
 
@@ -266,7 +276,7 @@ void AutoAiutoAudioProcessorEditor::paint(juce::Graphics& g)
     g.drawText("FABIO PERTILE", getWidth()-409, 20, 350, 42, juce::Justification::right);
 
     vintage::drawRecessedBay(g, juce::Rectangle<float>(24, 96, 820, 520));
-    vintage::drawRecessedBay(g, juce::Rectangle<float>(858, 96, 238, 520));
+    vintage::drawRecessedBay(g, juce::Rectangle<float>(858, 96, 358, 520));
 }
 
 void AutoAiutoAudioProcessorEditor::resized()
@@ -280,18 +290,19 @@ void AutoAiutoAudioProcessorEditor::resized()
         meters[(size_t)i].setBounds(x + 12, 145, 18, 345);
         weights[(size_t)i].setBounds(x + 34, 145, 50, 345);
         weightValues[(size_t)i].setBounds(x + 24, 492, 52, 22);
-        gainReadouts[(size_t)i].setBounds(x, 518, 94, 22);
-        muteButtons[(size_t)i].setBounds(x + 8, 548, 82, 34);
+        gainReadouts[(size_t)i].setBounds(x, 514, 94, 18);
+        voteReadouts[(size_t)i].setBounds(x, 531, 94, 16);
+        muteButtons[(size_t)i].setBounds(x + 8, 552, 82, 34);
     }
 
-    const int knobX[] = {870, 982, 870, 982, 870, 982};
-    const int knobY[] = {145, 145, 300, 300, 455, 455};
-    for (int i = 0; i < 6; ++i)
+    const int knobX[] = {874, 988, 1102, 874, 988, 1102, 874};
+    const int knobY[] = {145, 145, 145, 300, 300, 300, 455};
+    for (int i = 0; i < 7; ++i)
     {
         controlLabels[(size_t)i].setBounds(knobX[i]-5, knobY[i]-27, 112, 22);
         controls[(size_t)i].setBounds(knobX[i], knobY[i], 102, 102);
     }
-    output.setBounds(900, 574, 150, 30);
+    output.setBounds(1020, 500, 170, 36);
     resetWeights.setBounds(440, 28, 140, 30);
     resetMutes.setBounds(590, 28, 140, 30);
 }
@@ -302,11 +313,14 @@ void AutoAiutoAudioProcessorEditor::timerCallback()
     const auto gains = processor.getGainDb();
     const auto ccs = processor.getSentCc();
     const auto dominant = processor.getDominantFlags();
+    const auto votes = processor.getVoteScores();
     for (int i = 0; i < 8; ++i)
     {
         const auto channel = (size_t)i;
         meters[channel].setLevel(activity[channel]);
         gainReadouts[channel].setText(juce::String(gains[channel], 1) + " dB  CC" + juce::String(ccs[channel]),
+                                      juce::dontSendNotification);
+        voteReadouts[channel].setText("VOTE " + juce::String((int) std::round(votes[channel] * 100.0f)),
                                       juce::dontSendNotification);
         gainReadouts[channel].setColour(juce::Label::textColourId, dominant[channel] ? amber : mutedCream);
     }
