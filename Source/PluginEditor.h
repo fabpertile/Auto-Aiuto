@@ -12,14 +12,17 @@ public:
     void drawButtonBackground(juce::Graphics&, juce::Button&, const juce::Colour&,
                               bool, bool) override;
     void drawToggleButton(juce::Graphics&, juce::ToggleButton&, bool, bool) override;
+    void drawButtonText(juce::Graphics&, juce::TextButton&, bool, bool) override;
 };
 
 class AutoAiutoLevelMeter : public juce::Component {
 public:
-    void setLevel(float newLevel) { level = juce::jlimit(0.0f, 1.0f, newLevel); repaint(); }
+    // Linear detector level in; shown as a -60..0 dBFS LED ladder with peak hold.
+    void setLevel(float linear);
     void paint(juce::Graphics&) override;
 private:
-    float level = 0.0f;
+    float levelDb = -60.0f, peakDb = -60.0f;
+    int peakHoldTicks = 0;
 };
 
 class AutoAiutoAudioProcessorEditor : public juce::AudioProcessorEditor, private juce::Timer {
@@ -35,12 +38,14 @@ private:
     std::array<juce::Slider,6> controls;
     std::array<juce::Label,6> controlLabels;
     juce::ToggleButton output;
-    juce::TextButton resetWeights;
+    juce::TextButton resetWeights, resetMutes;
     std::array<juce::Label,8> names;
     std::array<AutoAiutoLevelMeter,8> meters;
     std::array<juce::Slider,8> weights;
     std::array<juce::Label,8> weightValues;
     std::array<juce::Label,8> gainReadouts;
     std::array<juce::TextButton,8> muteButtons;
+    juce::Image panelTexture;
+    float panelTextureScale = 0.0f;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AutoAiutoAudioProcessorEditor)
 };
