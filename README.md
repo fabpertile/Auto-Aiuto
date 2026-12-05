@@ -50,3 +50,10 @@ The bridge listens on localhost UDP port 49321 and sends MIDI to the IAC destina
 GitHub Actions builds the macOS universal VST3 and companion MIDI bridge using JUCE 8.0.6. Download the `AUTO-AIUTO-VST3-mac` and `AUTO-AIUTO-MIDI-Bridge-mac` artifacts from the same successful Actions run.
 
 The configured macOS deployment target is 10.15, which includes Ventura 13 as a deployment target, but the compiled build still requires testing in the target Nuendo/macOS environment before production use.
+
+## Dominance logic
+
+- **Speech-band detector.** The level detectors listen to a copy of each input (HPF 120 Hz plus a +6 dB 1–5 kHz band). The audio is never altered.
+- **Voting.** Each mic's vote is 1.0 when it is the loudest and fades to 0 at 6 dB down. Votes are leaky-integrated (~200 ms), so the leader is the mic that is *consistently* loudest. A challenger needs a 0.15 score lead, or to be 10 dB louder with a score of at least 0.3. The VOTE readout under each strip shows the score (0–100).
+- **Cohort.** The leader plus any active mic within **Selectivity** dB that has been inside that window for roughly 70 ms.
+- **Single mic below.** While the leader's detector level is under this threshold (dBFS) the cohort is the leader only. Full-scale left of the dial is OFF.
