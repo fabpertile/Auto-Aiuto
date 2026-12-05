@@ -5,9 +5,9 @@ namespace
 {
 const juce::Colour panel(0xff555b3b);
 const juce::Colour panelDark(0xff343a29);
-const juce::Colour cream(0xffead9ae);
-const juce::Colour mutedCream(0xffc7b990);
-const juce::Colour brass(0xffb68b4d);
+const juce::Colour cream(0xfff0ecdc);
+const juce::Colour mutedCream(0xffc4c6bc);
+const juce::Colour brass(0xffb9bcbc);
 const juce::Colour amber(0xffffad35);
 }
 
