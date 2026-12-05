@@ -108,10 +108,10 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
 {
     setLookAndFeel(&vintageLook);
 
-    const juce::String ids[] = {"gainAttack", "hold", "decay", "gainRelease", "maxatt", "selectivity", "singleBelow"};
-    const juce::String labels[] = {"ATTACK", "HOLD", "DECAY", "RELEASE", "MAX ATTENUATION", "SELECTIVITY", "SINGLE MIC BELOW"};
-    const double mins[] = {1, 0, 1, 1, 6, 0, -60};
-    const double maxs[] = {1000, 2000, 3000, 5000, 80, 40, -6};
+    const juce::String ids[] = {"gainAttack", "hold", "decay", "gainRelease", "maxatt", "threshold", "singleBelow"};
+    const juce::String labels[] = {"ATTACK", "HOLD", "DECAY", "RELEASE", "MAX ATTENUATION", "THRESHOLD", "SINGLE MIC BELOW"};
+    const double mins[] = {1, 0, 1, 1, 6, -96, -60};
+    const double maxs[] = {1000, 2000, 3000, 5000, 80, 0, -6};
 
     for (int i = 0; i < 7; ++i)
     {
@@ -126,9 +126,11 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
         addAndMakeVisible(slider);
         slider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
         slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 78, 20);
-        slider.setRange(mins[i], maxs[i], i == 6 ? 0.5 : 0.0);
+        slider.setRange(mins[i], maxs[i], i >= 5 ? 0.5 : 0.0);
         slider.setNumDecimalPlacesToDisplay(0);
-        slider.setTextValueSuffix(i == 6 ? "" : (i >= 4 ? " dB" : " ms"));
+        slider.setTextValueSuffix(i >= 5 ? "" : (i == 4 ? " dB" : " ms"));
+        if (i == 5)
+            slider.textFromValueFunction = [](double v) { return juce::String((int) std::round(v)) + " dBFS"; };
         if (i == 6)
             slider.textFromValueFunction = [](double v) { return v <= -59.5 ? juce::String("OFF") : juce::String((int) std::round(v)) + " dBFS"; };
         slider.setValue(processor.parameters.getRawParameterValue(ids[i])->load(), juce::dontSendNotification);

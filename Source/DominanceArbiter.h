@@ -4,36 +4,39 @@
 #include <cmath>
 #include <cstdint>
 
-// Chooses the dominant microphone and the co-dominant cohort.
+// Chooses the dominant microphone and the (small) co-dominant cohort.
 //
-// Voting: every block each active mic casts a vote of 1.0 if it is the loudest and
-// fading to 0 as it falls below the loudest. Votes run through a leaky integrator
-// (~200 ms), so a mic must be loud *consistently* to hold a high score. A bleed spike,
-// a cough or a single loud word on a neighbouring mic cannot take the lead on its own.
-//
-// Leadership changes hands only when a challenger's score beats the incumbent's by a
-// margin, or when it is far louder than the incumbent (shouting over / incumbent gone).
-//
-// Cohort: the leader plus every active mic within Selectivity dB of it that has also
-// accumulated a minimum score. Below the Single-Mic threshold level the cohort is the
-// leader alone.
+// Rules, in order of importance:
+//   1. Background noise never holds dominance. A mic must be above the absolute
+//      Threshold (checked by the caller when it builds `active`) and above its own
+//      noise gate to take part at all.
+//   2. The leader does not yield until another mic breaks the Threshold. Falling silent
+//      or to background noise never releases it; it is held indefinitely.
+//      While the leader is still talking, a challenger must also be as loud as the leader
+//      was (reference level, a slowly decaying memory of its talking level).
+//   3. At most kMaxDominant (3) mics are dominant at once.
+//   4. Leadership changes use leaky-integrated votes (~200 ms) so a one-block spike
+//      cannot take the lead.
+//   5. Below the Single-Mic level only the leader is dominant.
 //
 // No JUCE dependency, so it can be unit-tested outside the plug-in.
 class DominanceArbiter
 {
 public:
-    static constexpr float kScoreTauSeconds   = 0.200f;
-    static constexpr float kVoteWindowDb      = 6.0f;
-    static constexpr float kTakeoverScoreGap  = 0.15f;
-    static constexpr float kOverrideDb        = 10.0f;
-    static constexpr float kMinPresence       = 0.30f;   // ~70 ms of sustained presence inside the Selectivity window
-    static constexpr float kOverrideMinScore  = 0.30f;
-    static constexpr double kArrayIdleSeconds = 1.5;
-    static constexpr float kTiny              = 1.0e-8f;
+    static constexpr float kScoreTauSeconds     = 0.200f;
+    static constexpr float kVoteWindowDb        = 6.0f;
+    static constexpr float kTakeoverScoreGap    = 0.15f;
+    static constexpr float kOverrideDb          = 10.0f;
+    static constexpr float kOverrideMinScore    = 0.30f;
+    static constexpr float kEligibleBelowRefDb  = 3.0f;    // "as loud as the previous dominant mic", within natural level variation
+    static constexpr float kRefDecayActiveDbPerSec   = 3.0f;    // while the leader is talking
+    static constexpr float kRefDecayInactiveDbPerSec = 10.0f;   // once the leader has stopped
+    static constexpr float kMinPresence         = 0.30f;   // ~70 ms of sustained eligibility to join the cohort
+    static constexpr int   kMaxDominant         = 3;
+    static constexpr float kTiny                = 1.0e-8f;
 
     struct Settings
     {
-        float selectivityDb = 1.0f;
         float singleMicBelowDbfs = -60.0f;   // at or below -59.5 the single-mic limit is off
     };
 
@@ -47,10 +50,10 @@ public:
         scores.fill(0.0f);
         presence.fill(0.0f);
         leaderChannel = -1;
-        idleSamples = 0;
+        refDb = kNoRef;
     }
 
-    // levels: weighted linear detector levels. active: detector gate (and not muted/zero weight).
+    // levels: weighted linear detector levels. active: above threshold, gate open, not muted.
     void process(const Levels& levels, const Flags& active, int numSamples, const Settings& s, Flags& isDominant)
     {
         isDominant.fill(false);
@@ -62,7 +65,23 @@ public:
         for (int c = 0; c < 8; ++c)
             if (active[(size_t) c] && levels[(size_t) c] > strongestLevel) { strongestLevel = levels[(size_t) c]; strongest = c; }
 
-        // Votes and leaky integration.
+        const bool leaderActive = leaderChannel >= 0 && active[(size_t) leaderChannel];
+
+        // Reference: the leader's talking level, remembered. Decays slowly while it talks,
+        // faster once it has stopped, and is cleared when the leader is released.
+        if (refDb > kNoRef)
+            refDb -= (leaderActive ? kRefDecayActiveDbPerSec : kRefDecayInactiveDbPerSec) * blockSeconds;
+        if (leaderActive)
+            refDb = std::max(refDb, toDb(levels[(size_t) leaderChannel]));
+
+        const auto eligible = [&](int c)
+        {
+            if (! active[(size_t) c]) return false;
+            if (leaderChannel < 0 || refDb <= kNoRef) return true;
+            return toDb(levels[(size_t) c]) >= refDb - kEligibleBelowRefDb;
+        };
+
+        // Votes (leadership) and presence (cohort membership).
         for (int c = 0; c < 8; ++c)
         {
             float vote = 0.0f;
@@ -72,67 +91,90 @@ public:
                 vote = std::min(std::max(1.0f - downDb / kVoteWindowDb, 0.0f), 1.0f);
             }
             scores[(size_t) c] += (vote - scores[(size_t) c]) * k;
-
-            // Presence: has this mic been inside the Selectivity window of the loudest mic?
-            const bool inWindow = strongest >= 0 && active[(size_t) c] &&
-                levels[(size_t) c] >= strongestLevel * std::pow(10.0f, -s.selectivityDb / 20.0f);
-            presence[(size_t) c] += ((inWindow ? 1.0f : 0.0f) - presence[(size_t) c]) * k;
+            presence[(size_t) c] += ((eligible(c) ? 1.0f : 0.0f) - presence[(size_t) c]) * k;
         }
 
-        if (strongest >= 0)
+        // Leader selection.
+        if (leaderChannel < 0)
         {
-            idleSamples = 0;
-            const bool incumbentValid = leaderChannel >= 0 && active[(size_t) leaderChannel];
-            if (! incumbentValid)
+            // Nobody leads: the loudest active mic (already above Threshold) starts the lead.
+            if (strongest >= 0)
+            {
                 leaderChannel = strongest;
-            else if (strongest != leaderChannel)
+                refDb = toDb(levels[(size_t) strongest]);
+            }
+        }
+        else if (leaderActive)
+        {
+            if (strongest != leaderChannel)
             {
                 int best = leaderChannel;
                 for (int c = 0; c < 8; ++c)
-                    if (active[(size_t) c] && scores[(size_t) c] > scores[(size_t) best]) best = c;
+                    if (eligible(c) && scores[(size_t) c] > scores[(size_t) best]) best = c;
 
                 const bool wins = best != leaderChannel &&
                                   scores[(size_t) best] > scores[(size_t) leaderChannel] + kTakeoverScoreGap;
-                const bool overrides = toDb(strongestLevel) > toDb(levels[(size_t) leaderChannel]) + kOverrideDb &&
+                const bool overrides = eligible(strongest) &&
+                                       toDb(strongestLevel) > toDb(levels[(size_t) leaderChannel]) + kOverrideDb &&
                                        scores[(size_t) strongest] >= kOverrideMinScore;
-                if (wins)
-                    leaderChannel = best;
-                else if (overrides)
-                    leaderChannel = strongest;
+                if (wins) leaderChannel = best;
+                else if (overrides) leaderChannel = strongest;
             }
         }
         else
         {
-            // Nobody clearly active: hold the leader through breaths and short pauses.
-            idleSamples += numSamples;
-            const bool leaderExcluded = leaderChannel >= 0 && levels[(size_t) leaderChannel] <= kTiny;
-            if (leaderExcluded || idleSamples >= (int64_t) std::llround(sampleRate * kArrayIdleSeconds))
+            // The leader has dropped out (pause, breath, or it fell to background noise).
+            // It keeps dominance - no timeout - until another mic breaks the Threshold
+            // (that is already what `active` means), so background noise can never take
+            // the lead and the faders stay put through silence. The loudest mic that has
+            // broken the Threshold then takes over.
+            int best = -1;
+            for (int c = 0; c < 8; ++c)
+                if (c != leaderChannel && active[(size_t) c] && (best < 0 || levels[(size_t) c] > levels[(size_t) best])) best = c;
+            const bool leaderExcluded = levels[(size_t) leaderChannel] <= kTiny;   // muted or Weight at 0%
+            if (best >= 0)
+            {
+                leaderChannel = best;
+                refDb = toDb(levels[(size_t) best]);
+            }
+            else if (leaderExcluded)
+            {
                 leaderChannel = -1;
+                refDb = kNoRef;
+            }
         }
 
         if (leaderChannel < 0)
             return;
 
-        const float leaderLevel = levels[(size_t) leaderChannel];
-        const bool singleMic = s.singleMicBelowDbfs > -59.5f && toDb(leaderLevel) < s.singleMicBelowDbfs;
-        if (! singleMic)
-        {
-            const float floorLevel = leaderLevel * std::pow(10.0f, -s.selectivityDb / 20.0f);
-            for (int c = 0; c < 8; ++c)
-                if (active[(size_t) c] && levels[(size_t) c] >= floorLevel && presence[(size_t) c] >= kMinPresence)
-                    isDominant[(size_t) c] = true;
-        }
         isDominant[(size_t) leaderChannel] = true;
+
+        const float leaderDb = toDb(levels[(size_t) leaderChannel]);
+        const bool singleMic = s.singleMicBelowDbfs > -59.5f && leaderDb < s.singleMicBelowDbfs;
+        if (singleMic || ! leaderActive)
+            return;
+
+        // Co-dominant mics: only eligible ones (as loud as the leader was), loudest first,
+        // never more than kMaxDominant in total.
+        std::array<int, 8> order{};
+        int count = 0;
+        for (int c = 0; c < 8; ++c)
+            if (c != leaderChannel && eligible(c) && presence[(size_t) c] >= kMinPresence)
+                order[(size_t) count++] = c;
+        std::sort(order.begin(), order.begin() + count, [&](int a, int b) { return levels[(size_t) a] > levels[(size_t) b]; });
+        for (int i = 0; i < count && i < kMaxDominant - 1; ++i)
+            isDominant[(size_t) order[(size_t) i]] = true;
     }
 
     int leader() const { return leaderChannel; }
     const std::array<float, 8>& voteScores() const { return scores; }
 
 private:
+    static constexpr float kNoRef = -200.0f;
     static float toDb(float linear) { return 20.0f * std::log10(std::max(linear, 1.0e-9f)); }
 
     double sampleRate = 44100.0;
     std::array<float, 8> scores{}, presence{};
     int leaderChannel = -1;
-    int64_t idleSamples = 0;
+    float refDb = kNoRef;
 };

@@ -53,7 +53,9 @@ The configured macOS deployment target is 10.15, which includes Ventura 13 as a 
 
 ## Dominance logic
 
-- **Speech-band detector.** The level detectors listen to a copy of each input (HPF 120 Hz plus a +6 dB 1–5 kHz band). The audio is never altered.
-- **Voting.** Each mic's vote is 1.0 when it is the loudest and fades to 0 at 6 dB down. Votes are leaky-integrated (~200 ms), so the leader is the mic that is *consistently* loudest. A challenger needs a 0.15 score lead, or to be 10 dB louder with a score of at least 0.3. The VOTE readout under each strip shows the score (0–100).
-- **Cohort.** The leader plus any active mic within **Selectivity** dB that has been inside that window for roughly 70 ms.
-- **Single mic below.** While the leader's detector level is under this threshold (dBFS) the cohort is the leader only. Full-scale left of the dial is OFF.
+- **Speech-band detector.** The level detectors listen to a copy of each input (HPF 120 Hz plus a +6 dB 1-5 kHz band). The audio is never altered.
+- **Threshold.** A mic whose detector level is below this dBFS value never takes part in dominance. Set it just above the room noise.
+- **Leader holds until challenged.** The dominant mic never yields to silence or background noise. It keeps dominance (no timeout) until another mic breaks the Threshold, and then the loudest such mic takes over. While the leader is still talking, a challenger or co-dominant mic must be within 3 dB of the level the leader was talking at.
+- **Max three.** Never more than three mics are dominant at once.
+- **Voting.** Leader changes use votes leaky-integrated over ~200 ms, so a single-block spike cannot take the lead. The VOTE readout under each strip shows the score (0-100).
+- **Single mic below.** While the leader's detector level is under this threshold only the leader is dominant. The bottom of the dial is OFF.
