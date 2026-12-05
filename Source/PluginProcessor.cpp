@@ -16,7 +16,7 @@ static juce::AudioProcessorValueTreeState::ParameterLayout makeParams() {
     p.push_back(std::make_unique<juce::AudioParameterFloat>("maxatt", "Max attenuation", juce::NormalisableRange<float>(6.0f,80.0f,0.5f),80.0f,"dB"));
     // Absolute threshold: a mic whose (weighted) detector level is below this never holds
     // dominance, however it compares with the others. Set it just above the background noise.
-    p.push_back(std::make_unique<juce::AudioParameterFloat>("threshold", "Threshold", juce::NormalisableRange<float>(-80.0f,-10.0f,0.5f),-45.0f,"dBFS"));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>("threshold", "Threshold", juce::NormalisableRange<float>(-96.0f,0.0f,0.5f),-45.0f,"dBFS"));
     // Below this detector level the dominant cohort is limited to a single mic.
     // The bottom of the range (-60) switches the limit off.
     p.push_back(std::make_unique<juce::AudioParameterFloat>("singleBelow", "Single mic below", juce::NormalisableRange<float>(-60.0f,-6.0f,0.5f),-24.0f,"dBFS"));

@@ -22,7 +22,7 @@ public:
     static constexpr float kOpenAboveFloorDb    = 8.0f;     // gate opens this far above the noise floor
     static constexpr float kCloseAboveFloorDb   = 4.0f;     // gate stays open until level drops below this
     static constexpr float kGateHoldSeconds     = 0.300f;   // gate stays open this long after dropping below close level
-    static constexpr float kMinActiveLevel      = 1.0e-4f;  // about -80 dBFS: never active below this
+    static constexpr float kMinActiveLevel      = 1.6e-5f;  // about -96 dBFS: never active below this
     static constexpr float kFloorMinLevel       = 1.0e-5f;  // about -100 dBFS: lowest noise floor tracked
 
     void prepare(double newSampleRate)

@@ -110,8 +110,8 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
 
     const juce::String ids[] = {"gainAttack", "hold", "decay", "gainRelease", "maxatt", "threshold", "singleBelow"};
     const juce::String labels[] = {"ATTACK", "HOLD", "DECAY", "RELEASE", "MAX ATTENUATION", "THRESHOLD", "SINGLE MIC BELOW"};
-    const double mins[] = {1, 0, 1, 1, 6, -80, -60};
-    const double maxs[] = {1000, 2000, 3000, 5000, 80, -10, -6};
+    const double mins[] = {1, 0, 1, 1, 6, -96, -60};
+    const double maxs[] = {1000, 2000, 3000, 5000, 80, 0, -6};
 
     for (int i = 0; i < 7; ++i)
     {
