@@ -40,7 +40,7 @@ The VST3 analyses the eight channels and sends eight fader values over localhost
 1. Enable **IAC Driver → Device is online** in Audio MIDI Setup.
 2. In Nuendo, assign the separate Generic Remote to **IAC Bus 1**.
 3. Map the eight CC7 controls (MIDI channels 1–8) to the intended microphone track volume controls.
-4. Start the bridge before enabling **TRANSMIT AUTOMATION TO HOST** in the plug-in.
+4. Run **AUTO AIUTO Bridge.app** (menu-bar app, no Dock icon). It starts the bridge automatically. The **AA** in the menu bar is green while the bridge is running and IAC Bus 1 is available, and black (grey on a dark menu bar) otherwise. Click it for status, Start/Stop, Launch at Login and the bridge log. Start the bridge before enabling **TRANSMIT AUTOMATION TO HOST** in the plug-in.
 5. Put the intended Nuendo microphone tracks into WRITE to record native volume automation; use READ to play it back.
 
 The bridge listens on localhost UDP port 49321 and sends MIDI to the IAC destination. It does not record or alter audio. This is a development/test integration path; EUCON is not implemented.

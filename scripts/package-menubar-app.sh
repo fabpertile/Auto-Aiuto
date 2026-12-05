@@ -52,5 +52,9 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
+# Apple Silicon refuses unsigned code; ad-hoc sign the nested bridge first, then the bundle.
+codesign --force --sign - "$APP/Contents/Resources/AUTOAIUTO_MIDI_Bridge"
+codesign --force --deep --sign - "$APP"
+
 ditto -c -k --sequesterRsrc --keepParent "$APP" "$BUILD_DIR/AUTO-AIUTO-Bridge-mac.zip"
 echo "Created $BUILD_DIR/AUTO-AIUTO-Bridge-mac.zip"
