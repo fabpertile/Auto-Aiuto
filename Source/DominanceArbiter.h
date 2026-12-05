@@ -10,10 +10,10 @@
 //   1. Background noise never holds dominance. A mic must be above the absolute
 //      Threshold (checked by the caller when it builds `active`) and above its own
 //      noise gate to take part at all.
-//   2. A mic other than the current leader can only become dominant if it is as loud as
-//      the leader *was* (reference level, a slowly decaying memory of the leader's
-//      talking level). When the leader falls silent, quiet neighbours - bleed or noise -
-//      do not inherit dominance; the leader is simply held through the pause.
+//   2. The leader does not yield until another mic breaks the Threshold. Falling silent
+//      or to background noise never releases it; it is held indefinitely.
+//      While the leader is still talking, a challenger must also be as loud as the leader
+//      was (reference level, a slowly decaying memory of its talking level).
 //   3. At most kMaxDominant (3) mics are dominant at once.
 //   4. Leadership changes use leaky-integrated votes (~200 ms) so a one-block spike
 //      cannot take the lead.
@@ -33,7 +33,6 @@ public:
     static constexpr float kRefDecayInactiveDbPerSec = 10.0f;   // once the leader has stopped
     static constexpr float kMinPresence         = 0.30f;   // ~70 ms of sustained eligibility to join the cohort
     static constexpr int   kMaxDominant         = 3;
-    static constexpr double kLeaderHoldSeconds  = 1.5;
     static constexpr float kTiny                = 1.0e-8f;
 
     struct Settings
@@ -51,7 +50,6 @@ public:
         scores.fill(0.0f);
         presence.fill(0.0f);
         leaderChannel = -1;
-        leaderInactiveSamples = 0;
         refDb = kNoRef;
     }
 
@@ -104,12 +102,10 @@ public:
             {
                 leaderChannel = strongest;
                 refDb = toDb(levels[(size_t) strongest]);
-                leaderInactiveSamples = 0;
             }
         }
         else if (leaderActive)
         {
-            leaderInactiveSamples = 0;
             if (strongest != leaderChannel)
             {
                 int best = leaderChannel;
@@ -128,19 +124,20 @@ public:
         else
         {
             // The leader has dropped out (pause, breath, or it fell to background noise).
-            // It is held for a while so faders do not pump, and only a mic that is as loud
-            // as the leader was may take over from it.
-            leaderInactiveSamples += numSamples;
+            // It keeps dominance - no timeout - until another mic breaks the Threshold
+            // (that is already what `active` means), so background noise can never take
+            // the lead and the faders stay put through silence. The loudest mic that has
+            // broken the Threshold then takes over.
             int best = -1;
             for (int c = 0; c < 8; ++c)
-                if (c != leaderChannel && eligible(c) && (best < 0 || levels[(size_t) c] > levels[(size_t) best])) best = c;
+                if (c != leaderChannel && active[(size_t) c] && (best < 0 || levels[(size_t) c] > levels[(size_t) best])) best = c;
             const bool leaderExcluded = levels[(size_t) leaderChannel] <= kTiny;   // muted or Weight at 0%
             if (best >= 0)
             {
                 leaderChannel = best;
-                leaderInactiveSamples = 0;
+                refDb = toDb(levels[(size_t) best]);
             }
-            else if (leaderExcluded || leaderInactiveSamples >= (int64_t) std::llround(sampleRate * kLeaderHoldSeconds))
+            else if (leaderExcluded)
             {
                 leaderChannel = -1;
                 refDb = kNoRef;
@@ -179,6 +176,5 @@ private:
     double sampleRate = 44100.0;
     std::array<float, 8> scores{}, presence{};
     int leaderChannel = -1;
-    int64_t leaderInactiveSamples = 0;
     float refDb = kNoRef;
 };
