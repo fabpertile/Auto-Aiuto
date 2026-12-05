@@ -55,22 +55,27 @@ void AutoAiutoLookAndFeel::drawLinearSlider(juce::Graphics& g, int x, int y, int
         juce::LookAndFeel_V4::drawLinearSlider(g, x, y, width, height, sliderPos, 0.0f, 0.0f, style, slider);
 }
 
+namespace
+{
+juce::Colour lampFor(const juce::String& text)
+{
+    if (text.contains("MUTE") && ! text.contains("RESET")) return juce::Colour(0xffff4a30);   // red
+    if (text.contains("AUTOMATION"))                       return juce::Colour(0xff55e060);   // green
+    return juce::Colour(0xffffa83a);                                                          // amber
+}
+}
+
 void AutoAiutoLookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button& button,
                                                  const juce::Colour&, bool hovered, bool down)
 {
-    vintage::drawPlate(g, button.getLocalBounds().toFloat().reduced(1.5f), button.getToggleState(), hovered, down);
+    vintage::drawPlate(g, button.getLocalBounds().toFloat().reduced(2.5f), button.getToggleState(), hovered, down,
+                       lampFor(button.getButtonText()));
 }
 
 void AutoAiutoLookAndFeel::drawButtonText(juce::Graphics& g, juce::TextButton& button, bool, bool down)
 {
-    g.setFont(juce::Font(11.0f, juce::Font::bold));
-    auto r = button.getLocalBounds();
-    if (down) r = r.translated(0, 1);
-    const bool lit = button.getToggleState();
-    g.setColour(juce::Colours::black.withAlpha(lit ? 0.0f : 0.5f));
-    g.drawText(button.getButtonText(), r.translated(0, 1), juce::Justification::centred);
-    g.setColour(lit ? juce::Colour(0xff201d15) : cream);
-    g.drawText(button.getButtonText(), r, juce::Justification::centred);
+    vintage::drawLegend(g, button.getLocalBounds(), button.getButtonText(),
+                        button.getToggleState() || down, lampFor(button.getButtonText()));
 }
 
 void AutoAiutoLookAndFeel::drawToggleButton(juce::Graphics& g, juce::ToggleButton& button,
@@ -78,11 +83,9 @@ void AutoAiutoLookAndFeel::drawToggleButton(juce::Graphics& g, juce::ToggleButto
 {
     // Draw the automation switch directly. Avoid JUCE's default tick-box path,
     // which is the path implicated by the Nuendo editor-construction crash.
-    auto bounds = button.getLocalBounds().toFloat().reduced(1.5f);
-    vintage::drawPlate(g, bounds, button.getToggleState(), highlighted, down);
-    g.setFont(juce::Font(11.0f, juce::Font::bold));
-    g.setColour(button.getToggleState() ? juce::Colour(0xff201d15) : cream);
-    g.drawText(button.getButtonText(), button.getLocalBounds(), juce::Justification::centred);
+    const auto lamp = lampFor(button.getButtonText());
+    vintage::drawPlate(g, button.getLocalBounds().toFloat().reduced(2.5f), button.getToggleState(), highlighted, down, lamp);
+    vintage::drawLegend(g, button.getLocalBounds(), button.getButtonText(), button.getToggleState() || down, lamp);
 }
 
 void AutoAiutoLevelMeter::setLevel(float linear)
@@ -138,6 +141,7 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
     addAndMakeVisible(output);
     output.setButtonText("AUTOMATION");
     output.setClickingTogglesState(true);
+    output.setToggleState(processor.parameters.getRawParameterValue("enabled")->load() > 0.5f, juce::dontSendNotification);
     output.setColour(juce::ToggleButton::textColourId, cream);
     output.onClick = [this]
     {

@@ -124,17 +124,24 @@ inline juce::Image makeHammertonePanel(int logicalW, int logicalH, float scale)
     const float invS = 1.0f / scale;
     juce::Image img(juce::Image::ARGB, W, H, false);
 
-    // 1. Height field: two overlapping scales of hammer facets.
-    WorleyLayer coarse(W, H, 20.0f * scale, 11u);
-    WorleyLayer fine(W, H, 5.5f * scale, 23u);
-    auto facet = [](const WorleyLayer& layer, float x, float y)
+    // 1. Height field: overlapping round hammer dimples (spherical bowls, soft
+    //    crease where two strikes meet) plus a very fine orange-peel ripple.
+    WorleyLayer strikes(W, H, 24.0f * scale, 11u);
+    WorleyLayer strikes2(W, H, 11.0f * scale, 23u);
+    auto dimple = [](const WorleyLayer& layer, float x, float y)
     {
-        float f1, f2, id;
-        layer.eval(x, y, f1, f2, id);
-        const float bowl = std::min(f1 / (0.60f + 0.22f * id), 1.0f);
-        float h = bowl * bowl;
-        const float edge = clamp01(1.0f - (f2 - f1) / 0.14f);   // sharp ridge where two facets meet
-        return h + 0.50f * edge * edge;
+        const int ix = (int) (x / layer.cs), iy = (int) (y / layer.cs);
+        float best = 0.0f;
+        for (int dj = 0; dj <= 2; ++dj)
+            for (int di = 0; di <= 2; ++di)
+            {
+                const auto k = (size_t) ((iy + dj) * layer.gw + (ix + di));
+                const float dx = layer.fx[k] - x, dy = layer.fy[k] - y;
+                const float r = (0.62f + 0.38f * layer.fid[k]) * layer.cs;
+                const float q = (dx * dx + dy * dy) / (r * r);
+                if (q < 1.0f) best = std::max(best, std::sqrt(1.0f - q));
+            }
+        return best;
     };
 
     std::vector<float> height((size_t) W * (size_t) H);
@@ -142,8 +149,27 @@ inline juce::Image makeHammertonePanel(int logicalW, int logicalH, float scale)
         for (int x = 0; x < W; ++x)
         {
             const float px = (float) x + 0.5f, py = (float) y + 0.5f;
-            height[(size_t) y * (size_t) W + (size_t) x] = 0.72f * facet(coarse, px, py) + 0.34f * facet(fine, px, py);
+            height[(size_t) y * (size_t) W + (size_t) x] = 7.0f * dimple(strikes, px, py) + 2.0f * dimple(strikes2, px, py);
         }
+    {   // light blur removes pixel-level aliasing at dimple rims
+        std::vector<float> tmp(height.size());
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x)
+            {
+                float acc = 0.0f;
+                for (int dx = -1; dx <= 1; ++dx)
+                    acc += height[(size_t) y * (size_t) W + (size_t) std::min(std::max(x + dx, 0), W - 1)];
+                tmp[(size_t) y * (size_t) W + (size_t) x] = acc / 3.0f;
+            }
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x)
+            {
+                float acc = 0.0f;
+                for (int dy = -1; dy <= 1; ++dy)
+                    acc += tmp[(size_t) std::min(std::max(y + dy, 0), H - 1) * (size_t) W + (size_t) x];
+                height[(size_t) y * (size_t) W + (size_t) x] = acc / 3.0f;
+            }
+    }
 
     // 2. Wear and tone fields.
     Lattice tonLow(W, H, 70.0f * scale, 31u), tonMid(W, H, 26.0f * scale, 37u);
@@ -157,7 +183,7 @@ inline juce::Image makeHammertonePanel(int logicalW, int logicalH, float scale)
     const float Lx = -0.52f / lightLen, Ly = -0.62f / lightLen, Lz = 0.59f / lightLen;
     const float hLen = std::sqrt(Lx * Lx + Ly * Ly + (Lz + 1.0f) * (Lz + 1.0f));
     const float Hx = Lx / hLen, Hy = Ly / hLen, Hz = (Lz + 1.0f) / hLen;
-    const float relief = 1.5f * scale;   // slope gain, kept constant in logical units
+    const float relief = 0.4f * scale;   // height is in logical px; gradient is per physical px   // slope gain, kept constant in logical units
 
     juce::Image::BitmapData bits(img, juce::Image::BitmapData::writeOnly);
     for (int y = 0; y < H; ++y)
@@ -191,7 +217,7 @@ inline juce::Image makeHammertonePanel(int logicalW, int logicalH, float scale)
             const float nx = -gx * nl, ny = -gy * nl, nz = nl;
             const float diffuse = nx * Lx + ny * Ly + nz * Lz;
             const float shade = std::min(std::max(1.0f + 1.5f * (diffuse - Lz), 0.5f), 1.65f);
-            const float spec = std::pow(std::max(0.0f, nx * Hx + ny * Hy + nz * Hz), 34.0f) * 0.20f;
+            const float spec = std::pow(std::max(0.0f, nx * Hx + ny * Hy + nz * Hz), 48.0f) * 0.38f;
 
             // Olive paint with slow tonal drift.
             const float low = tonLow.at(px, py), mid = tonMid.at(px, py);
@@ -320,29 +346,67 @@ inline void drawRecessedBay(juce::Graphics& g, juce::Rectangle<float> bay)
     g.drawRoundedRectangle(bay.reduced(7.0f), 5.0f, 0.9f);
 }
 
-// Tactile enamel plate used for the push buttons.
-inline void drawPlate(juce::Graphics& g, juce::Rectangle<float> r, bool lit, bool hovered, bool down)
+// Back-lit push button: brass bezel, smoked lens, lamp glowing behind it. Off shows a
+// dim pilot glow; lit (or pressed) blooms into the surrounding paint.
+inline void drawPlate(juce::Graphics& g, juce::Rectangle<float> r, bool lit, bool hovered, bool down,
+                      juce::Colour lamp = juce::Colour(0xffffa83a))
 {
-    g.setColour(juce::Colours::black.withAlpha(0.55f));
-    g.fillRoundedRectangle(r.translated(1.0f, 2.5f), 4.0f);
+    using juce::Colour;
+    const bool on = lit || down;
 
-    juce::Colour top = lit ? juce::Colour(0xffedaa52) : juce::Colour(0xff82714f);
-    juce::Colour bottom = lit ? juce::Colour(0xffb06a1a) : juce::Colour(0xff4d412b);
-    if (down) { top = top.darker(0.25f); bottom = bottom.darker(0.25f); }
-    else if (hovered) { top = top.brighter(0.10f); bottom = bottom.brighter(0.10f); }
-    g.setGradientFill(juce::ColourGradient(top, r.getX(), r.getY(), bottom, r.getX(), r.getBottom(), false));
-    g.fillRoundedRectangle(r, 4.0f);
-
-    g.setColour(juce::Colour(0xff1b150c).withAlpha(0.9f));
-    g.drawRoundedRectangle(r, 4.0f, 1.0f);
-    g.setColour(juce::Colours::white.withAlpha(down ? 0.08f : 0.26f));
-    g.drawLine(r.getX() + 4.0f, r.getY() + 1.6f, r.getRight() - 4.0f, r.getY() + 1.6f, 1.0f);
-    g.setColour(juce::Colours::black.withAlpha(0.30f));
-    g.drawLine(r.getX() + 4.0f, r.getBottom() - 1.6f, r.getRight() - 4.0f, r.getBottom() - 1.6f, 1.0f);
-    if (lit)
+    if (on)   // light spill onto the panel
     {
-        g.setColour(juce::Colour(0xffffad35).withAlpha(0.22f));
-        g.fillRoundedRectangle(r.reduced(3.0f), 3.0f);
+        for (int i = 3; i >= 1; --i)
+        {
+            g.setColour(lamp.withAlpha(0.06f * (float) (4 - i)));
+            g.fillRoundedRectangle(r.expanded(2.5f * (float) i), 6.0f + 2.5f * (float) i);
+        }
+    }
+
+    // Bezel
+    g.setColour(juce::Colours::black.withAlpha(0.6f));
+    g.fillRoundedRectangle(r.translated(0.8f, 1.8f), 5.0f);
+    g.setGradientFill(juce::ColourGradient(Colour(0xffd9bd83), r.getX(), r.getY(),
+                                           Colour(0xff4f3d1e), r.getX(), r.getBottom(), false));
+    g.fillRoundedRectangle(r, 5.0f);
+
+    // Lens
+    const auto lens = r.reduced(3.0f);
+    g.setColour(Colour(0xff090806));
+    g.fillRoundedRectangle(lens, 3.5f);
+    const float level = on ? 1.0f : (hovered ? 0.20f : 0.12f);
+    juce::ColourGradient glow(lamp.interpolatedWith(Colour(0xffffffff), on ? 0.12f : 0.0f).withAlpha(0.95f * level),
+                              lens.getCentreX(), lens.getCentreY(),
+                              lamp.darker(0.8f).withAlpha(on ? 0.75f : 0.10f),
+                              lens.getX(), lens.getY(), true);
+    g.setGradientFill(glow);
+    g.fillRoundedRectangle(lens, 3.5f);
+
+    // Glass highlight and inner shadow
+    g.setGradientFill(juce::ColourGradient(juce::Colours::white.withAlpha(on ? 0.22f : 0.14f), lens.getX(), lens.getY(),
+                                           juce::Colours::white.withAlpha(0.0f), lens.getX(), lens.getCentreY(), false));
+    { auto top = lens; g.fillRoundedRectangle(top.removeFromTop(lens.getHeight() * 0.5f).reduced(1.0f, 0.5f), 3.0f); }
+    g.setColour(juce::Colours::black.withAlpha(0.65f));
+    g.drawRoundedRectangle(r.reduced(3.0f), 3.5f, 1.2f);
+    g.setColour(Colour(0xff1b150c));
+    g.drawRoundedRectangle(r, 5.0f, 1.0f);
+}
+
+// Legend printed on the lens, lit by the lamp behind it.
+inline void drawLegend(juce::Graphics& g, juce::Rectangle<int> r, const juce::String& text, bool on, juce::Colour lamp)
+{
+    g.setFont(juce::Font(11.0f, juce::Font::bold));
+    if (on)
+    {
+        g.setColour(lamp.darker(1.4f));   // dark ink on a bright lens
+        g.drawText(text, r, juce::Justification::centred);
+    }
+    else
+    {
+        g.setColour(lamp.withAlpha(0.18f));
+        g.drawText(text, r.translated(0, 1), juce::Justification::centred);
+        g.setColour(lamp.interpolatedWith(juce::Colour(0xfff3e6c0), 0.35f).withAlpha(0.62f));
+        g.drawText(text, r, juce::Justification::centred);
     }
 }
 
