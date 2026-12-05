@@ -159,7 +159,7 @@ inline juce::Image makeHammertonePanel(int logicalW, int logicalH, float scale) 
 
             const float vy = ly / (float) logicalH, vx = lx / (float) logicalW;
             float shade = 1.0f + 0.14f * (0.5f - vy) - 0.10f * std::pow(std::abs(vx - 0.5f) * 2.0f, 2.0f);
-            shade *= 1.0f + 0.05f * (slow.at(px, py) - 0.5f) + 0.025f * (mid.at(px, py) - 0.5f);
+            shade *= 1.0f + 0.025f * (slow.at(px, py) - 0.5f) + 0.015f * (mid.at(px, py) - 0.5f);
             float r = 88.0f * shade, g = 104.0f * shade, b = 96.0f * shade;
             r += grain * 5.0f; g += grain * 5.0f; b += grain * 5.0f;
 
@@ -175,24 +175,24 @@ inline juce::Image makeHammertonePanel(int logicalW, int logicalH, float scale) 
             r += edge * 38.0f; g += edge * 38.0f; b += edge * 36.0f;
 
             // --- Age: chalky fade, yellowed patina, grime, then chipped paint over bare steel.
-            const float fade = smoothstep(0.45f, 0.85f, wearZone.at(px, py)) * 0.22f;
+            const float fade = smoothstep(0.45f, 0.85f, wearZone.at(px, py)) * 0.07f;
             r += fade * 70.0f; g += fade * 68.0f; b += fade * 56.0f;
-            const float yellow = 0.10f * smoothstep(0.3f, 0.9f, slow.at(px, py));
+            const float yellow = 0.025f * smoothstep(0.3f, 0.9f, slow.at(px, py));
             r *= 1.0f + yellow; b *= 1.0f - yellow * 1.5f;
 
             const float streak = streakField.at(px, py * 0.07f);   // long vertical drips and grime
-            const float edgeProx = clamp01(1.0f + sd / 16.0f);
+            const float edgeProx = clamp01(1.0f + sd / 11.0f);
             const float grime = 1.0f - 0.30f * edgeProx * edgeProx - 0.16f * std::pow(vy, 2.0f)
-                                - 0.07f * smoothstep(0.55f, 0.95f, streak) * (0.4f + 0.6f * vy);
+                                - 0.025f * smoothstep(0.55f, 0.95f, streak) * (0.4f + 0.6f * vy);
             r *= grime; g *= grime; b *= grime;
 
-            const float v = edgeProx * 0.95f + (wearFine.at(px, py) - 0.5f) * 0.60f
-                            + (wearMed.at(px, py) - 0.5f) * 0.75f + (wearZone.at(px, py) - 0.5f) * 0.30f - 0.04f;
+            const float v = edgeProx * 0.80f + (wearFine.at(px, py) - 0.5f) * 0.60f
+                            + (wearMed.at(px, py) - 0.5f) * 0.75f + (wearZone.at(px, py) - 0.5f) * 0.30f - 0.12f;
             float metal = smoothstep(0.66f, 0.72f, v);
             const float ring = smoothstep(0.56f, 0.66f, v) * (1.0f - metal);   // paint lifting at a chip
             float cf1, cf2, cid;
             chips.eval(px, py, cf1, cf2, cid);
-            if (cid > 0.62f - 0.30f * edgeProx)
+            if (cid > 0.80f - 0.20f * edgeProx)
             {
                 const float rad = (0.035f + 0.07f * (cid - 0.5f)) * (0.6f + 0.8f * wearFine.at(px, py));
                 metal = std::max(metal, smoothstep(rad, rad * 0.7f, cf1));
@@ -222,7 +222,7 @@ inline juce::Image makeHammertonePanel(int logicalW, int logicalH, float scale) 
     juce::Graphics g(img);
     g.addTransform(juce::AffineTransform::scale(scale));
     juce::Random rng(0x5EED1234);
-    for (int i = 0; i < 170; ++i)
+    for (int i = 0; i < 340; ++i)
     {
         const float x = 18.0f + rng.nextFloat() * ((float) logicalW - 36.0f);
         const float y = 18.0f + rng.nextFloat() * ((float) logicalH - 36.0f);
