@@ -14,7 +14,9 @@ static juce::AudioProcessorValueTreeState::ParameterLayout makeParams() {
     p.push_back(std::make_unique<juce::AudioParameterFloat>("decay", "Decay", juce::NormalisableRange<float>(1.0f,3000.0f,1.0f),350.0f,"ms"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("gainRelease", "Release", juce::NormalisableRange<float>(1.0f,5000.0f,1.0f),800.0f,"ms"));
     p.push_back(std::make_unique<juce::AudioParameterFloat>("maxatt", "Max attenuation", juce::NormalisableRange<float>(6.0f,80.0f,0.5f),80.0f,"dB"));
-    p.push_back(std::make_unique<juce::AudioParameterFloat>("selectivity", "Selectivity", juce::NormalisableRange<float>(0.0f,40.0f,0.1f),1.0f,"dB"));
+    // Absolute threshold: a mic whose (weighted) detector level is below this never holds
+    // dominance, however it compares with the others. Set it just above the background noise.
+    p.push_back(std::make_unique<juce::AudioParameterFloat>("threshold", "Threshold", juce::NormalisableRange<float>(-80.0f,-10.0f,0.5f),-45.0f,"dBFS"));
     // Below this detector level the dominant cohort is limited to a single mic.
     // The bottom of the range (-60) switches the limit off.
     p.push_back(std::make_unique<juce::AudioParameterFloat>("singleBelow", "Single mic below", juce::NormalisableRange<float>(-60.0f,-6.0f,0.5f),-24.0f,"dBFS"));
@@ -134,7 +136,7 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
     const float decayMs=parameters.getRawParameterValue("decay")->load();
     const float releaseMs=parameters.getRawParameterValue("gainRelease")->load();
     const float maxAtt=parameters.getRawParameterValue("maxatt")->load();
-    const float selectivityDb=parameters.getRawParameterValue("selectivity")->load();
+    const float thresholdLinear=juce::Decibels::decibelsToGain(parameters.getRawParameterValue("threshold")->load());
     const float singleBelowDbfs=parameters.getRawParameterValue("singleBelow")->load();
     const float trim=juce::Decibels::decibelsToGain(parameters.getRawParameterValue("trim")->load());
     const bool enabled=parameters.getRawParameterValue("enabled")->load()>0.5f;
@@ -175,13 +177,14 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
         const float weight = parameters.getRawParameterValue(weightId)->load() * 0.01f;
         const bool muted = parameters.getRawParameterValue(muteId)->load() > 0.5f;
         weightedActivity[channel] = muted ? 0.0f : envelope[channel] * weight;
-        active[channel] = detectors[channel].isActive() && weightedActivity[channel] > tinyLevel;
+        active[channel] = detectors[channel].isActive() && weightedActivity[channel] > tinyLevel &&
+                         weightedActivity[channel] >= thresholdLinear;
     }
 
-    // Voting dominance: leaky-integrated votes pick the leader (no single-block
-    // flips); Selectivity and the Single-mic threshold shape the cohort.
+    // Voting dominance: leaky-integrated votes pick the leader (no single-block flips).
+    // Only mics above Threshold take part, others must be as loud as the previous leader
+    // was, and at most three mics are ever dominant.
     DominanceArbiter::Settings settings;
-    settings.selectivityDb=selectivityDb;
     settings.singleMicBelowDbfs=singleBelowDbfs;
     std::array<bool,8> isDominant{};
     arbiter.process(weightedActivity,active,n,settings,isDominant);
