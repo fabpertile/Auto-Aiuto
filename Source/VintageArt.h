@@ -134,7 +134,7 @@ inline juce::Image makeHammertonePanel(int logicalW, int logicalH, float scale) 
     juce::Image img(juce::Image::ARGB, W, H, false);
     Lattice slow(W, H, 90.0f * scale, 71u), mid(W, H, 18.0f * scale, 73u);
     Lattice wearFine(W, H, 4.0f * scale, 41u), wearMed(W, H, 20.0f * scale, 43u), wearZone(W, H, 140.0f * scale, 47u);
-    Lattice rustField(W, H, 14.0f * scale, 53u), steelField(W, H, 3.0f * scale, 59u), streakField(W, H, 9.0f * scale, 79u);
+    Lattice steelField(W, H, 3.0f * scale, 59u), streakField(W, H, 9.0f * scale, 79u);
     WorleyLayer chips(W, H, 30.0f * scale, 61u);
 
     constexpr float inset = 7.0f, cornerRadius = 12.0f, bevel = 3.0f;
@@ -200,7 +200,7 @@ inline juce::Image makeHammertonePanel(int logicalW, int logicalH, float scale) 
             r *= 1.0f - 0.30f * ring; g *= 1.0f - 0.30f * ring; b *= 1.0f - 0.30f * ring;
             if (metal > 0.0f)
             {
-                const float rust = smoothstep(0.45f, 0.70f, rustField.at(px, py));
+                const float rust = 0.0f;   // bare steel only, no rust
                 const float sv = 0.78f + 0.30f * steelField.at(px, py);
                 const float mr = (126.0f * sv) * (1.0f - rust) + 118.0f * rust;
                 const float mg = (124.0f * sv) * (1.0f - rust) + 68.0f * rust;
@@ -218,7 +218,7 @@ inline juce::Image makeHammertonePanel(int logicalW, int logicalH, float scale) 
                                                             (juce::uint8) juce::jlimit(0.0f, 255.0f, b)));
         }
 
-    // Hairline scratches, scuffs and rust bleeding from the screws, in logical coordinates.
+    // Hairline scratchesand scuffs, in logical coordinates.
     juce::Graphics g(img);
     g.addTransform(juce::AffineTransform::scale(scale));
     juce::Random rng(0x5EED1234);
@@ -245,27 +245,12 @@ inline juce::Image makeHammertonePanel(int logicalW, int logicalH, float scale) 
         g.setColour(juce::Colour(0xffc9cabb).withAlpha(0.30f));
         g.fillEllipse(x - rr, y - rr, rr * 2.0f, rr * 2.0f);
     }
-    for (auto screw : { juce::Point<float>(31.0f, 31.0f), juce::Point<float>((float) logicalW - 31.0f, 31.0f),
-                        juce::Point<float>(31.0f, (float) logicalH - 31.0f), juce::Point<float>((float) logicalW - 31.0f, (float) logicalH - 31.0f) })
-    {
-        const bool top = screw.y < (float) logicalH * 0.5f;
-        for (int k = 0; k < 2; ++k)
-        {
-            const float sx = screw.x + (k == 0 ? -2.0f : 3.0f);
-            const float length = 60.0f + 50.0f * rng.nextFloat();
-            const float y0 = top ? screw.y + 8.0f : screw.y - 8.0f - length;
-            juce::ColourGradient streak(juce::Colour(0xff7a4526).withAlpha(top ? 0.34f : 0.0f), sx, top ? y0 : y0 + length,
-                                        juce::Colour(0xff7a4526).withAlpha(top ? 0.0f : 0.20f), sx, top ? y0 + length : y0, false);
-            g.setGradientFill(streak);
-            g.fillRect(sx - 1.4f, y0, k == 0 ? 2.8f : 1.8f, length);
-        }
-    }
     return img;
 }
 
 // ------------------------------------------------------------------- hardware
 
-// Slotted brass screw head with a rust halo.
+// Chrome Phillips screw head with a soft shadow halo.
 inline void drawScrew(juce::Graphics& g, juce::Point<float> c, float radius, float slotAngle)
 {
     juce::ColourGradient halo(juce::Colours::black.withAlpha(0.20f), c.x, c.y,
