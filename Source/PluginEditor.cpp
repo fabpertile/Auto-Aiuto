@@ -259,8 +259,11 @@ void AutoAiutoAudioProcessorEditor::paint(juce::Graphics& g)
     g.setFont(juce::Font(12.0f, juce::Font::bold));
     g.setColour(mutedCream);
     g.drawText("8-CHANNEL AUTOMATION GENERATOR", 60, 61, 470, 20, juce::Justification::left);
-    g.setColour(cream);
-    g.drawText("FABIO PERTILE", getWidth()-245, 35, 185, 24, juce::Justification::right);
+    g.setFont(juce::Font(30.0f, juce::Font::bold));
+    g.setColour(juce::Colours::black.withAlpha(0.55f));
+    g.drawText("FABIO PERTILE", getWidth()-408, 22, 350, 42, juce::Justification::right);
+    g.setColour(cream.withAlpha(0.92f));
+    g.drawText("FABIO PERTILE", getWidth()-409, 20, 350, 42, juce::Justification::right);
 
     vintage::drawRecessedBay(g, juce::Rectangle<float>(24, 96, 820, 520));
     vintage::drawRecessedBay(g, juce::Rectangle<float>(858, 96, 238, 520));
@@ -289,8 +292,8 @@ void AutoAiutoAudioProcessorEditor::resized()
         controls[(size_t)i].setBounds(knobX[i], knobY[i], 102, 102);
     }
     output.setBounds(900, 574, 150, 30);
-    resetWeights.setBounds(540, 28, 140, 30);
-    resetMutes.setBounds(690, 28, 140, 30);
+    resetWeights.setBounds(440, 28, 140, 30);
+    resetMutes.setBounds(590, 28, 140, 30);
 }
 
 void AutoAiutoAudioProcessorEditor::timerCallback()

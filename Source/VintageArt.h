@@ -133,6 +133,9 @@ inline juce::Image makeHammertonePanel(int logicalW, int logicalH, float scale) 
     const float invS = 1.0f / scale;
     juce::Image img(juce::Image::ARGB, W, H, false);
     Lattice slow(W, H, 90.0f * scale, 71u), mid(W, H, 18.0f * scale, 73u);
+    Lattice wearFine(W, H, 4.0f * scale, 41u), wearMed(W, H, 20.0f * scale, 43u), wearZone(W, H, 140.0f * scale, 47u);
+    Lattice rustField(W, H, 14.0f * scale, 53u), steelField(W, H, 3.0f * scale, 59u), streakField(W, H, 9.0f * scale, 79u);
+    WorleyLayer chips(W, H, 30.0f * scale, 61u);
 
     constexpr float inset = 7.0f, cornerRadius = 12.0f, bevel = 3.0f;
     juce::Image::BitmapData bits(img, juce::Image::BitmapData::writeOnly);
@@ -171,6 +174,42 @@ inline juce::Image makeHammertonePanel(int logicalW, int logicalH, float scale) 
             const float edge = lip * lip * dirLight;
             r += edge * 38.0f; g += edge * 38.0f; b += edge * 36.0f;
 
+            // --- Age: chalky fade, yellowed patina, grime, then chipped paint over bare steel.
+            const float fade = smoothstep(0.45f, 0.85f, wearZone.at(px, py)) * 0.22f;
+            r += fade * 70.0f; g += fade * 68.0f; b += fade * 56.0f;
+            const float yellow = 0.10f * smoothstep(0.3f, 0.9f, slow.at(px, py));
+            r *= 1.0f + yellow; b *= 1.0f - yellow * 1.5f;
+
+            const float streak = streakField.at(px, py * 0.07f);   // long vertical drips and grime
+            const float edgeProx = clamp01(1.0f + sd / 16.0f);
+            const float grime = 1.0f - 0.30f * edgeProx * edgeProx - 0.16f * std::pow(vy, 2.0f)
+                                - 0.07f * smoothstep(0.55f, 0.95f, streak) * (0.4f + 0.6f * vy);
+            r *= grime; g *= grime; b *= grime;
+
+            const float v = edgeProx * 0.95f + (wearFine.at(px, py) - 0.5f) * 0.60f
+                            + (wearMed.at(px, py) - 0.5f) * 0.75f + (wearZone.at(px, py) - 0.5f) * 0.30f - 0.04f;
+            float metal = smoothstep(0.66f, 0.72f, v);
+            const float ring = smoothstep(0.56f, 0.66f, v) * (1.0f - metal);   // paint lifting at a chip
+            float cf1, cf2, cid;
+            chips.eval(px, py, cf1, cf2, cid);
+            if (cid > 0.62f - 0.30f * edgeProx)
+            {
+                const float rad = (0.035f + 0.07f * (cid - 0.5f)) * (0.6f + 0.8f * wearFine.at(px, py));
+                metal = std::max(metal, smoothstep(rad, rad * 0.7f, cf1));
+            }
+            r *= 1.0f - 0.30f * ring; g *= 1.0f - 0.30f * ring; b *= 1.0f - 0.30f * ring;
+            if (metal > 0.0f)
+            {
+                const float rust = smoothstep(0.45f, 0.70f, rustField.at(px, py));
+                const float sv = 0.78f + 0.30f * steelField.at(px, py);
+                const float mr = (126.0f * sv) * (1.0f - rust) + 118.0f * rust;
+                const float mg = (124.0f * sv) * (1.0f - rust) + 68.0f * rust;
+                const float mb = (116.0f * sv) * (1.0f - rust) + 40.0f * rust;
+                r = r * (1.0f - metal) + mr * metal;
+                g = g * (1.0f - metal) + mg * metal;
+                b = b * (1.0f - metal) + mb * metal;
+            }
+
             r = r * paintMix + 24.0f * (1.0f - paintMix);
             g = g * paintMix + 25.0f * (1.0f - paintMix);
             b = b * paintMix + 24.0f * (1.0f - paintMix);
@@ -178,6 +217,49 @@ inline juce::Image makeHammertonePanel(int logicalW, int logicalH, float scale) 
                                                             (juce::uint8) juce::jlimit(0.0f, 255.0f, g),
                                                             (juce::uint8) juce::jlimit(0.0f, 255.0f, b)));
         }
+
+    // Hairline scratches, scuffs and rust bleeding from the screws, in logical coordinates.
+    juce::Graphics g(img);
+    g.addTransform(juce::AffineTransform::scale(scale));
+    juce::Random rng(0x5EED1234);
+    for (int i = 0; i < 170; ++i)
+    {
+        const float x = 18.0f + rng.nextFloat() * ((float) logicalW - 36.0f);
+        const float y = 18.0f + rng.nextFloat() * ((float) logicalH - 36.0f);
+        const bool horiz = rng.nextFloat() < 0.65f;
+        const float angle = horiz ? (rng.nextFloat() - 0.5f) * 0.5f : kPi * 0.5f + (rng.nextFloat() - 0.5f) * 0.7f;
+        const float len = 8.0f + std::pow(rng.nextFloat(), 2.0f) * 120.0f;
+        const juce::Point<float> p0(x, y), p1(x + std::cos(angle) * len, y + std::sin(angle) * len);
+        g.setColour(juce::Colour(0xff10120f).withAlpha(0.20f));
+        g.drawLine(p0.x + 0.7f, p0.y + 0.8f, p1.x + 0.7f, p1.y + 0.8f, 0.5f);
+        g.setColour(juce::Colour(0xffd8d8c8).withAlpha(0.10f + 0.26f * rng.nextFloat()));
+        g.drawLine(p0.x, p0.y, p1.x, p1.y, 0.6f);
+    }
+    for (int i = 0; i < 26; ++i)   // small dents / scuffs
+    {
+        const float x = 20.0f + rng.nextFloat() * ((float) logicalW - 40.0f);
+        const float y = 20.0f + rng.nextFloat() * ((float) logicalH - 40.0f);
+        const float rr = 0.8f + rng.nextFloat() * 1.8f;
+        g.setColour(juce::Colour(0xff0e100c).withAlpha(0.25f));
+        g.fillEllipse(x - rr, y - rr + 0.5f, rr * 2.0f, rr * 2.0f);
+        g.setColour(juce::Colour(0xffc9cabb).withAlpha(0.30f));
+        g.fillEllipse(x - rr, y - rr, rr * 2.0f, rr * 2.0f);
+    }
+    for (auto screw : { juce::Point<float>(31.0f, 31.0f), juce::Point<float>((float) logicalW - 31.0f, 31.0f),
+                        juce::Point<float>(31.0f, (float) logicalH - 31.0f), juce::Point<float>((float) logicalW - 31.0f, (float) logicalH - 31.0f) })
+    {
+        const bool top = screw.y < (float) logicalH * 0.5f;
+        for (int k = 0; k < 2; ++k)
+        {
+            const float sx = screw.x + (k == 0 ? -2.0f : 3.0f);
+            const float length = 60.0f + 50.0f * rng.nextFloat();
+            const float y0 = top ? screw.y + 8.0f : screw.y - 8.0f - length;
+            juce::ColourGradient streak(juce::Colour(0xff7a4526).withAlpha(top ? 0.34f : 0.0f), sx, top ? y0 : y0 + length,
+                                        juce::Colour(0xff7a4526).withAlpha(top ? 0.0f : 0.20f), sx, top ? y0 + length : y0, false);
+            g.setGradientFill(streak);
+            g.fillRect(sx - 1.4f, y0, k == 0 ? 2.8f : 1.8f, length);
+        }
+    }
     return img;
 }
 
@@ -200,11 +282,18 @@ inline void drawScrew(juce::Graphics& g, juce::Point<float> c, float radius, flo
     g.setColour(juce::Colour(0xff2d2312));
     g.drawEllipse(juce::Rectangle<float>(radius * 2.0f, radius * 2.0f).withCentre(c), 1.0f);
 
-    const float dx = std::cos(slotAngle) * radius * 0.78f, dy = std::sin(slotAngle) * radius * 0.78f;
-    g.setColour(juce::Colour(0xff22190c));
-    g.drawLine(c.x - dx, c.y - dy, c.x + dx, c.y + dy, 2.4f);
-    g.setColour(juce::Colours::white.withAlpha(0.22f));
-    g.drawLine(c.x - dx + 0.9f, c.y - dy + 1.1f, c.x + dx + 0.9f, c.y + dy + 1.1f, 0.8f);
+    // Phillips recess: two crossed slots with a bevelled centre.
+    for (int k = 0; k < 2; ++k)
+    {
+        const float ang = slotAngle + (float) k * kPi * 0.5f;
+        const float dx = std::cos(ang) * radius * 0.66f, dy = std::sin(ang) * radius * 0.66f;
+        g.setColour(juce::Colour(0xff15171a));
+        g.drawLine(c.x - dx, c.y - dy, c.x + dx, c.y + dy, std::max(1.8f, radius * 0.24f));
+    }
+    g.setColour(juce::Colour(0xff15171a));
+    g.fillEllipse(juce::Rectangle<float>(radius * 0.52f, radius * 0.52f).withCentre(c));
+    g.setColour(juce::Colours::white.withAlpha(0.30f));
+    g.drawEllipse(juce::Rectangle<float>(radius * 1.5f, radius * 1.5f).withCentre(c.translated(0.5f, 0.7f)), 0.7f);
 }
 
 // Grooved, silk-screened recess with a printed border.
@@ -352,6 +441,19 @@ inline void drawKnob(juce::Graphics& g, juce::Rectangle<float> area, float slide
     g.setGradientFill(juce::ColourGradient(juce::Colours::white.withAlpha(0.14f), c.x - capR * 0.4f, c.y - capR * 0.7f,
                                            juce::Colours::white.withAlpha(0.0f), c.x, c.y, false));
     g.fillEllipse(capBox.reduced(2.0f));
+
+    // Age: dull rim grime and a few scuffs through the gloss.
+    {
+        juce::Random scuff((juce::int64) 0x4B0B + (juce::int64) (c.x * 7.0f) + (juce::int64) (c.y * 13.0f));
+        for (int i = 0; i < 9; ++i)
+        {
+            const auto p = onCircle(scuff.nextFloat() * 2.0f * kPi, capR * (0.2f + 0.8f * scuff.nextFloat()));
+            g.setColour(juce::Colour(0xffa9aa9c).withAlpha(0.12f + 0.20f * scuff.nextFloat()));
+            g.fillEllipse(juce::Rectangle<float>(0.9f + scuff.nextFloat() * 1.8f, 0.7f + scuff.nextFloat() * 0.9f).withCentre(p));
+        }
+        g.setColour(juce::Colour(0xff7b7a6a).withAlpha(0.10f));
+        g.fillEllipse(capBox.reduced(capR * 0.25f));   // dull patch where thumbs wear the gloss
+    }
 
     // White pointer line, running from the rim into the cap.
     const float a = startAngle + sliderPos * (endAngle - startAngle);
