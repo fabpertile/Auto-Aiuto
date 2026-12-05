@@ -365,9 +365,41 @@ inline void drawLegend(juce::Graphics& g, juce::Rectangle<int> r, const juce::St
 
 // ----------------------------------------------------------------------- knob
 
-// Black bakelite knob in the Pultec EQP-1A manner: glossy skirted body, white pointer
-// line, white engraved scale printed on the panel. Angles follow JUCE's rotary
-// convention: radians measured clockwise from 12 o'clock.
+// ------------------------------------------------------------- engraving
+
+// Sunken, paint-filled lettering: a shadow on the upper-left lip of the cut, a catch-light
+// on the lower-right lip, then the fill.
+inline void drawEngraved(juce::Graphics& g, const juce::String& text, juce::Rectangle<float> area,
+                         juce::Justification just, juce::Colour fill, const juce::Font& font)
+{
+    g.setFont(font);
+    g.setColour(juce::Colours::white.withAlpha(0.30f));
+    g.drawText(text, area.translated(0.7f, 0.9f), just, false);
+    g.setColour(juce::Colours::black.withAlpha(0.62f));
+    g.drawText(text, area.translated(-0.5f, -0.6f), just, false);
+    g.setColour(fill);
+    g.drawText(text, area, just, false);
+}
+
+// Recessed display window with a chrome lip.
+inline void drawWindow(juce::Graphics& g, juce::Rectangle<float> r)
+{
+    g.setColour(juce::Colours::black.withAlpha(0.45f));
+    g.fillRoundedRectangle(r.translated(0.6f, 1.2f).expanded(0.8f), 4.0f);
+    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff050605), r.getX(), r.getY(),
+                                           juce::Colour(0xff1d201c), r.getX(), r.getBottom(), false));
+    g.fillRoundedRectangle(r, 3.5f);
+    g.setColour(juce::Colour(0xffc9ccca).withAlpha(0.75f));
+    g.drawRoundedRectangle(r.expanded(0.6f), 4.0f, 1.2f);
+    g.setColour(juce::Colours::black.withAlpha(0.7f));
+    g.drawRoundedRectangle(r.reduced(0.6f), 3.2f, 1.0f);
+}
+
+// ----------------------------------------------------------------------- knob
+
+// Pultec EQP-1A style: black bakelite knob with a knurled flange, a glossy raised top and
+// a white pointer line; the panel carries engraved 0-10 numerals and tick marks around it.
+// Angles follow JUCE's rotary convention: radians clockwise from 12 o'clock.
 inline void drawKnob(juce::Graphics& g, juce::Rectangle<float> area, float sliderPos,
                      float startAngle, float endAngle, uint32_t)
 {
@@ -375,20 +407,29 @@ inline void drawKnob(juce::Graphics& g, juce::Rectangle<float> area, float slide
     using juce::Point;
     const auto c = area.getCentre();
     const float outer = std::min(area.getWidth(), area.getHeight()) * 0.5f - 1.0f;
-    const float R = outer * 0.70f;
+    const float R = outer * 0.54f;
     auto onCircle = [&](float a, float r) { return Point<float>(c.x + std::sin(a) * r, c.y - std::cos(a) * r); };
     const Colour ink(0xfff0ecdc);
 
-    // Engraved scale: dots with longer major ticks.
-    for (int i = 0; i <= 10; ++i)
+    // Engraved scale: ticks and 0-10 numerals.
+    for (int i = 0; i <= 20; ++i)
     {
-        const float a = startAngle + (endAngle - startAngle) * (float) i / 10.0f;
-        const bool major = (i % 5 == 0);
-        const auto p0 = onCircle(a, R * 1.20f), p1 = onCircle(a, R * (major ? 1.42f : 1.32f));
-        g.setColour(juce::Colours::black.withAlpha(0.35f));
-        g.drawLine(p0.x + 0.6f, p0.y + 0.8f, p1.x + 0.6f, p1.y + 0.8f, major ? 1.6f : 1.1f);
-        g.setColour(ink.withAlpha(0.92f));
-        g.drawLine(p0.x, p0.y, p1.x, p1.y, major ? 1.5f : 1.0f);
+        const float a = startAngle + (endAngle - startAngle) * (float) i / 20.0f;
+        const bool major = (i % 2 == 0);
+        const auto p0 = onCircle(a, R * 1.16f), p1 = onCircle(a, R * (major ? 1.32f : 1.26f));
+        g.setColour(juce::Colours::black.withAlpha(0.45f));
+        g.drawLine(p0.x - 0.5f, p0.y - 0.6f, p1.x - 0.5f, p1.y - 0.6f, major ? 1.5f : 1.0f);
+        g.setColour(juce::Colours::white.withAlpha(0.28f));
+        g.drawLine(p0.x + 0.6f, p0.y + 0.8f, p1.x + 0.6f, p1.y + 0.8f, major ? 1.5f : 1.0f);
+        g.setColour(ink.withAlpha(0.9f));
+        g.drawLine(p0.x, p0.y, p1.x, p1.y, major ? 1.3f : 0.8f);
+    }
+    for (int n = 0; n <= 10; ++n)
+    {
+        const float a = startAngle + (endAngle - startAngle) * (float) n / 10.0f;
+        const auto p = onCircle(a, R * 1.56f);
+        drawEngraved(g, juce::String(n), juce::Rectangle<float>(16.0f, 11.0f).withCentre(p),
+                     juce::Justification::centred, ink.withAlpha(0.92f), juce::Font(9.5f, juce::Font::bold));
     }
 
     // Drop shadow.
@@ -400,53 +441,59 @@ inline void drawKnob(juce::Graphics& g, juce::Rectangle<float> area, float slide
                           .withCentre(c.translated(2.2f + s * 0.35f, 3.2f + s * 0.5f)));
     }
 
-    // Skirt (wider, lower tier) then the raised cap.
-    const auto skirtBox = juce::Rectangle<float>(R * 2.0f, R * 2.0f).withCentre(c);
-    g.setGradientFill(juce::ColourGradient(Colour(0xff3a3b3b), c.x - R * 0.7f, c.y - R * 0.8f,
-                                           Colour(0xff050505), c.x + R * 0.8f, c.y + R * 0.9f, false));
-    g.fillEllipse(skirtBox);
-    g.setColour(juce::Colours::white.withAlpha(0.22f));
-    g.drawEllipse(skirtBox.reduced(0.8f), 1.0f);
+    // Flange (wide, low) with a knurled edge.
+    const auto flangeBox = juce::Rectangle<float>(R * 2.0f, R * 2.0f).withCentre(c);
+    g.setGradientFill(juce::ColourGradient(Colour(0xff373838), c.x - R * 0.7f, c.y - R * 0.8f,
+                                           Colour(0xff060606), c.x + R * 0.8f, c.y + R * 0.9f, false));
+    g.fillEllipse(flangeBox);
+    for (int i = 0; i < 72; ++i)
+    {
+        const float a = (float) i * 2.0f * kPi / 72.0f;
+        const auto p0 = onCircle(a, R * 0.93f), p1 = onCircle(a, R * 0.995f);
+        const float facing = std::cos(a + 0.75f * kPi);
+        g.setColour((facing > 0.0f ? juce::Colours::white : juce::Colours::black).withAlpha(0.10f + 0.22f * std::abs(facing)));
+        g.drawLine(p0.x, p0.y, p1.x, p1.y, 0.9f);
+    }
     g.setColour(juce::Colours::black);
-    g.drawEllipse(skirtBox, 1.2f);
+    g.drawEllipse(flangeBox, 1.2f);
+    g.setColour(juce::Colours::white.withAlpha(0.20f));
+    g.drawEllipse(flangeBox.reduced(1.0f), 0.8f);
 
-    const float capR = R * 0.80f;
-    const auto capBox = juce::Rectangle<float>(capR * 2.0f, capR * 2.0f).withCentre(c);
-    g.setGradientFill(juce::ColourGradient(Colour(0xff4b4c4c), c.x - capR * 0.7f, c.y - capR * 0.8f,
-                                           Colour(0xff0a0a0a), c.x + capR * 0.8f, c.y + capR * 0.9f, false));
-    g.fillEllipse(capBox);
-    g.setColour(juce::Colours::black.withAlpha(0.6f));
-    g.drawEllipse(capBox, 1.2f);
-
-    // Glossy highlight.
+    // Raised glossy top.
+    const float topR = R * 0.78f;
+    const auto topBox = juce::Rectangle<float>(topR * 2.0f, topR * 2.0f).withCentre(c);
+    g.setGradientFill(juce::ColourGradient(Colour(0xff515252), c.x - topR * 0.7f, c.y - topR * 0.8f,
+                                           Colour(0xff090909), c.x + topR * 0.8f, c.y + topR * 0.9f, false));
+    g.fillEllipse(topBox);
+    g.setColour(juce::Colours::black.withAlpha(0.7f));
+    g.drawEllipse(topBox, 1.2f);
     juce::Path sheen;
-    sheen.addCentredArc(c.x, c.y, capR * 0.82f, capR * 0.82f, 0.0f, -0.70f * kPi, -0.12f * kPi, true);
-    g.setColour(juce::Colours::white.withAlpha(0.32f));
-    g.strokePath(sheen, juce::PathStrokeType(2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    g.setGradientFill(juce::ColourGradient(juce::Colours::white.withAlpha(0.14f), c.x - capR * 0.4f, c.y - capR * 0.7f,
-                                           juce::Colours::white.withAlpha(0.0f), c.x, c.y, false));
-    g.fillEllipse(capBox.reduced(2.0f));
+    sheen.addCentredArc(c.x, c.y, topR * 0.82f, topR * 0.82f, 0.0f, -0.72f * kPi, -0.14f * kPi, true);
+    g.setColour(juce::Colours::white.withAlpha(0.30f));
+    g.strokePath(sheen, juce::PathStrokeType(2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-    // Age: dull rim grime and a few scuffs through the gloss.
+    // Age: a few scuffs and a dulled patch where thumbs wear the gloss.
     {
         juce::Random scuff((juce::int64) 0x4B0B + (juce::int64) (c.x * 7.0f) + (juce::int64) (c.y * 13.0f));
-        for (int i = 0; i < 9; ++i)
+        for (int i = 0; i < 8; ++i)
         {
-            const auto p = onCircle(scuff.nextFloat() * 2.0f * kPi, capR * (0.2f + 0.8f * scuff.nextFloat()));
-            g.setColour(juce::Colour(0xffa9aa9c).withAlpha(0.12f + 0.20f * scuff.nextFloat()));
+            const auto p = onCircle(scuff.nextFloat() * 2.0f * kPi, topR * (0.2f + 0.8f * scuff.nextFloat()));
+            g.setColour(Colour(0xffa9aa9c).withAlpha(0.12f + 0.20f * scuff.nextFloat()));
             g.fillEllipse(juce::Rectangle<float>(0.9f + scuff.nextFloat() * 1.8f, 0.7f + scuff.nextFloat() * 0.9f).withCentre(p));
         }
-        g.setColour(juce::Colour(0xff7b7a6a).withAlpha(0.10f));
-        g.fillEllipse(capBox.reduced(capR * 0.25f));   // dull patch where thumbs wear the gloss
+        g.setColour(Colour(0xff7b7a6a).withAlpha(0.09f));
+        g.fillEllipse(topBox.reduced(topR * 0.30f));
     }
 
-    // White pointer line, running from the rim into the cap.
+    // White pointer line from the centre out across the flange.
     const float a = startAngle + sliderPos * (endAngle - startAngle);
-    const auto p0 = onCircle(a, R * 0.16f), p1 = onCircle(a, R * 0.96f);
+    const auto p0 = onCircle(a, R * 0.10f), p1 = onCircle(a, R * 0.96f);
+    g.setColour(juce::Colours::black.withAlpha(0.45f));
+    g.drawLine(p0.x + 0.6f, p0.y + 0.8f, p1.x + 0.6f, p1.y + 0.8f, std::max(2.2f, R * 0.085f));
     g.setColour(ink);
-    g.drawLine(p0.x, p0.y, p1.x, p1.y, std::max(2.2f, R * 0.09f));
-    g.setColour(juce::Colours::black.withAlpha(0.35f));
-    g.drawLine(p0.x + 0.5f, p0.y + 0.7f, p1.x + 0.5f, p1.y + 0.7f, 0.7f);
+    g.drawLine(p0.x, p0.y, p1.x, p1.y, std::max(2.2f, R * 0.085f));
+    g.setColour(Colour(0xff2a2b2b));
+    g.fillEllipse(juce::Rectangle<float>(R * 0.20f, R * 0.20f).withCentre(c));
 }
 
 // ---------------------------------------------------------------- fader parts

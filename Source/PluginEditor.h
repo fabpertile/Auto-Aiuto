@@ -13,15 +13,18 @@ public:
                               bool, bool) override;
     void drawToggleButton(juce::Graphics&, juce::ToggleButton&, bool, bool) override;
     void drawButtonText(juce::Graphics&, juce::TextButton&, bool, bool) override;
+    void drawLabel(juce::Graphics&, juce::Label&) override;
 };
 
 class AutoAiutoLevelMeter : public juce::Component {
 public:
     // Linear detector level in; shown as a -60..0 dBFS LED ladder with peak hold.
     void setLevel(float linear);
+    // Threshold and single-mic levels in dBFS, drawn as markers beside the ladder (hidden below -60).
+    void setMarkers(float thresholdDb, float singleDb) { thresholdMarkerDb = thresholdDb; singleMarkerDb = singleDb; }
     void paint(juce::Graphics&) override;
 private:
-    float levelDb = -60.0f, peakDb = -60.0f;
+    float levelDb = -60.0f, peakDb = -60.0f, thresholdMarkerDb = -100.0f, singleMarkerDb = -100.0f;
     int peakHoldTicks = 0;
 };
 
@@ -43,8 +46,7 @@ private:
     std::array<AutoAiutoLevelMeter,8> meters;
     std::array<juce::Slider,8> weights;
     std::array<juce::Label,8> weightValues;
-    std::array<juce::Label,8> gainReadouts;
-    std::array<juce::Label,8> voteReadouts;
+    std::array<juce::Label,8> levelReadouts;
     std::array<juce::TextButton,8> muteButtons;
     juce::Image panelTexture;
     float panelTextureScale = 0.0f;

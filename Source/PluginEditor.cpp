@@ -21,6 +21,22 @@ AutoAiutoLookAndFeel::AutoAiutoLookAndFeel()
     setColour(juce::TextButton::textColourOnId, juce::Colour(0xff201d15));
 }
 
+void AutoAiutoLookAndFeel::drawLabel(juce::Graphics& g, juce::Label& label)
+{
+    const auto bounds = label.getLocalBounds().toFloat();
+    const bool inSliderBox = dynamic_cast<juce::Slider*>(label.getParentComponent()) != nullptr;
+    if (inSliderBox || label.getProperties().contains("window"))
+    {
+        vintage::drawWindow(g, bounds.reduced(1.5f, 1.5f));
+        g.setColour(label.findColour(juce::Label::textColourId));
+        g.setFont(juce::Font(inSliderBox ? 13.0f : 11.5f, juce::Font::bold));
+        g.drawText(label.getText(), label.getLocalBounds(), juce::Justification::centred, false);
+        return;
+    }
+    vintage::drawEngraved(g, label.getText(), bounds, label.getJustificationType(),
+                          label.findColour(juce::Label::textColourId), label.getFont());
+}
+
 void AutoAiutoLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int width, int height,
                                              float sliderPos, float startAngle, float endAngle,
                                              juce::Slider& s)
@@ -100,7 +116,29 @@ void AutoAiutoLevelMeter::setLevel(float linear)
 
 void AutoAiutoLevelMeter::paint(juce::Graphics& g)
 {
-    vintage::drawLedBar(g, getLocalBounds().toFloat().reduced(0.5f), levelDb, peakDb);
+    const auto bar = getLocalBounds().toFloat().reduced(5.0f, 0.5f);
+    vintage::drawLedBar(g, bar, levelDb, peakDb);
+
+    // Tuning markers: Threshold (white, left) and Single-mic limit (amber, right).
+    const auto inner = bar.reduced(3.5f);
+    const auto yFor = [&](float db) { return inner.getBottom() - inner.getHeight() * (db + 60.0f) / 60.0f; };
+    const auto marker = [&](float db, juce::Colour colour, bool leftSide)
+    {
+        if (db < -60.0f || db > 0.0f) return;
+        const float y = yFor(db);
+        const float x = leftSide ? bar.getX() - 0.5f : bar.getRight() + 0.5f;
+        const float d = leftSide ? -1.0f : 1.0f;
+        juce::Path tri;
+        tri.addTriangle(x, y, x + d * -4.5f, y - 3.5f, x + d * -4.5f, y + 3.5f);
+        g.setColour(juce::Colours::black.withAlpha(0.6f));
+        g.fillPath(tri, juce::AffineTransform::translation(0.5f, 0.8f));
+        g.setColour(colour);
+        g.fillPath(tri);
+        g.setColour(colour.withAlpha(0.55f));
+        g.drawLine(bar.getX() + 2.0f, y, bar.getRight() - 2.0f, y, 1.0f);
+    };
+    marker(thresholdMarkerDb, juce::Colour(0xfff0ecdc), true);
+    marker(singleMarkerDb, amber, false);
 }
 
 AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProcessor& p)
@@ -108,30 +146,30 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
 {
     setLookAndFeel(&vintageLook);
 
-    const juce::String ids[] = {"gainAttack", "hold", "decay", "gainRelease", "maxatt", "threshold", "singleBelow"};
-    const juce::String labels[] = {"ATTACK", "HOLD", "DECAY", "RELEASE", "MAX ATTENUATION", "THRESHOLD", "SINGLE MIC BELOW"};
-    const double mins[] = {1, 0, 1, 1, 6, -96, -60};
-    const double maxs[] = {1000, 2000, 3000, 5000, 80, 0, -6};
+    const juce::String ids[] = {"gainAttack", "hold", "decay", "gainRelease", "threshold", "singleBelow", "maxatt"};
+    const juce::String labels[] = {"ATTACK", "HOLD", "DECAY", "RELEASE", "THRESHOLD", "SINGLE MIC BELOW", "MAX ATTENUATION"};
+    const double mins[] = {1, 0, 1, 1, -96, -60, 6};
+    const double maxs[] = {1000, 2000, 3000, 5000, 0, -6, 80};
 
     for (int i = 0; i < 7; ++i)
     {
         auto& label = controlLabels[(size_t)i];
         label.setText(labels[i], juce::dontSendNotification);
         label.setJustificationType(juce::Justification::centred);
-        label.setFont(juce::Font(11.0f, juce::Font::bold));
+        label.setFont(juce::Font(10.5f, juce::Font::bold).withExtraKerningFactor(0.04f));
         label.setColour(juce::Label::textColourId, cream);
         addAndMakeVisible(label);
 
         auto& slider = controls[(size_t)i];
         addAndMakeVisible(slider);
         slider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-        slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 78, 20);
-        slider.setRange(mins[i], maxs[i], i >= 5 ? 0.5 : 0.0);
+        slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 88, 24);
+        slider.setRange(mins[i], maxs[i], (i == 4 || i == 5) ? 0.5 : 0.0);
         slider.setNumDecimalPlacesToDisplay(0);
-        slider.setTextValueSuffix(i >= 5 ? "" : (i == 4 ? " dB" : " ms"));
+        slider.setTextValueSuffix(i == 6 ? " dB" : (i >= 4 ? "" : " ms"));
+        if (i == 4)
+            slider.textFromValueFunction = [](double v) { return juce::String(v, 1) + " dBFS"; };
         if (i == 5)
-            slider.textFromValueFunction = [](double v) { return juce::String((int) std::round(v)) + " dBFS"; };
-        if (i == 6)
             slider.textFromValueFunction = [](double v) { return v <= -59.5 ? juce::String("OFF") : juce::String((int) std::round(v)) + " dBFS"; };
         slider.setValue(processor.parameters.getRawParameterValue(ids[i])->load(), juce::dontSendNotification);
         slider.updateText();
@@ -185,7 +223,7 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
     {
         names[(size_t)i].setText("MIC " + juce::String(i + 1), juce::dontSendNotification);
         names[(size_t)i].setJustificationType(juce::Justification::centred);
-        names[(size_t)i].setFont(juce::Font(11.0f, juce::Font::bold));
+        names[(size_t)i].setFont(juce::Font(11.0f, juce::Font::bold).withExtraKerningFactor(0.08f));
         names[(size_t)i].setColour(juce::Label::textColourId, cream);
         addAndMakeVisible(names[(size_t)i]);
         addAndMakeVisible(meters[(size_t)i]);
@@ -213,20 +251,13 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
         weightValues[(size_t)i].setColour(juce::Label::textColourId, cream);
         addAndMakeVisible(weightValues[(size_t)i]);
 
-        // Diagnostic readout: gain the DSP computed for this mic and the CC
-        // value it is sending. Amber text means the mic is in the dominant cohort.
-        gainReadouts[(size_t)i].setText("--", juce::dontSendNotification);
-        gainReadouts[(size_t)i].setJustificationType(juce::Justification::centred);
-        gainReadouts[(size_t)i].setFont(juce::Font(10.0f, juce::Font::bold));
-        gainReadouts[(size_t)i].setColour(juce::Label::textColourId, mutedCream);
-        addAndMakeVisible(gainReadouts[(size_t)i]);
-
-        // Vote score: how consistently this mic has been the loudest (leaky ~200 ms).
-        voteReadouts[(size_t)i].setText("VOTE 0", juce::dontSendNotification);
-        voteReadouts[(size_t)i].setJustificationType(juce::Justification::centred);
-        voteReadouts[(size_t)i].setFont(juce::Font(9.5f, juce::Font::bold));
-        voteReadouts[(size_t)i].setColour(juce::Label::textColourId, mutedCream.withAlpha(0.85f));
-        addAndMakeVisible(voteReadouts[(size_t)i]);
+        // Level window: the weighted detector level in dBFS, i.e. exactly the figure the
+        // Threshold and Single-mic dials are compared against. Amber = dominant.
+        levelReadouts[(size_t)i].setText("--", juce::dontSendNotification);
+        levelReadouts[(size_t)i].setJustificationType(juce::Justification::centred);
+        levelReadouts[(size_t)i].setColour(juce::Label::textColourId, mutedCream);
+        levelReadouts[(size_t)i].getProperties().set("window", true);
+        addAndMakeVisible(levelReadouts[(size_t)i]);
 
         auto& mute = muteButtons[(size_t)i];
         mute.setButtonText("MUTE");
@@ -243,7 +274,7 @@ AutoAiutoAudioProcessorEditor::AutoAiutoAudioProcessorEditor(AutoAiutoAudioProce
         addAndMakeVisible(mute);
     }
 
-    setSize(1240, 650);
+    setSize(1360, 650);
     startTimerHz(15);
 }
 
@@ -262,23 +293,15 @@ void AutoAiutoAudioProcessorEditor::paint(juce::Graphics& g)
                        juce::Point<float>(31, (float)getHeight()-31), juce::Point<float>((float)getWidth()-31, (float)getHeight()-31)})
         vintage::drawScrew(g, point, 8.5f, point.x * 0.037f + point.y * 0.011f);
 
-    // Silk-screened title, slightly worn.
-    g.setFont(juce::Font(30.0f, juce::Font::bold));
-    g.setColour(juce::Colours::black.withAlpha(0.55f));
-    g.drawText("AUTO AIUTO", 59, 22, 350, 42, juce::Justification::left);
-    g.setColour(cream.withAlpha(0.92f));
-    g.drawText("AUTO AIUTO", 58, 20, 350, 42, juce::Justification::left);
-    g.setFont(juce::Font(12.0f, juce::Font::bold));
-    g.setColour(mutedCream);
-    g.drawText("8-CHANNEL AUTOMATION GENERATOR", 60, 61, 470, 20, juce::Justification::left);
-    g.setFont(juce::Font(30.0f, juce::Font::bold));
-    g.setColour(juce::Colours::black.withAlpha(0.55f));
-    g.drawText("FABIO PERTILE", getWidth()-408, 22, 350, 42, juce::Justification::right);
-    g.setColour(cream.withAlpha(0.92f));
-    g.drawText("FABIO PERTILE", getWidth()-409, 20, 350, 42, juce::Justification::right);
+    // Engraved, paint-filled lettering.
+    const juce::Font big = juce::Font(30.0f, juce::Font::bold).withExtraKerningFactor(0.07f);
+    vintage::drawEngraved(g, "AUTO AIUTO", juce::Rectangle<float>(58, 20, 380, 42), juce::Justification::left, cream.withAlpha(0.95f), big);
+    vintage::drawEngraved(g, "FABIO PERTILE", juce::Rectangle<float>((float) getWidth() - 438, 20, 380, 42), juce::Justification::right, cream.withAlpha(0.95f), big);
+    vintage::drawEngraved(g, "8-CHANNEL AUTOMATION GENERATOR", juce::Rectangle<float>(60, 61, 470, 20), juce::Justification::left, mutedCream,
+                          juce::Font(12.0f, juce::Font::bold).withExtraKerningFactor(0.10f));
 
     vintage::drawRecessedBay(g, juce::Rectangle<float>(24, 96, 820, 520));
-    vintage::drawRecessedBay(g, juce::Rectangle<float>(858, 96, 358, 520));
+    vintage::drawRecessedBay(g, juce::Rectangle<float>(858, 96, 478, 520));
 }
 
 void AutoAiutoAudioProcessorEditor::resized()
@@ -289,22 +312,27 @@ void AutoAiutoAudioProcessorEditor::resized()
     {
         const int x = left + i * 101;
         names[(size_t)i].setBounds(x, 108, 94, 24);
-        meters[(size_t)i].setBounds(x + 12, 145, 18, 345);
-        weights[(size_t)i].setBounds(x + 34, 145, 50, 345);
+        meters[(size_t)i].setBounds(x + 3, 145, 30, 345);
+        weights[(size_t)i].setBounds(x + 36, 145, 50, 345);
         weightValues[(size_t)i].setBounds(x + 24, 492, 52, 22);
-        gainReadouts[(size_t)i].setBounds(x, 514, 94, 18);
-        voteReadouts[(size_t)i].setBounds(x, 531, 94, 16);
+        levelReadouts[(size_t)i].setBounds(x + 10, 516, 74, 24);
         muteButtons[(size_t)i].setBounds(x + 8, 552, 82, 34);
     }
 
-    const int knobX[] = {874, 988, 1102, 874, 988, 1102, 874};
-    const int knobY[] = {145, 145, 145, 300, 300, 300, 455};
+    // Top row: Attack Hold Decay Release. Second row: Threshold, Single mic below, Max attenuation.
+    // Third row: Automation.
+    const int pitch = 112, bayLeft = 858, bayWidth = 478;
+    const int rowLeft4 = bayLeft + (bayWidth - 4 * pitch) / 2;
+    const int rowLeft3 = bayLeft + (bayWidth - 3 * pitch) / 2;
     for (int i = 0; i < 7; ++i)
     {
-        controlLabels[(size_t)i].setBounds(knobX[i]-5, knobY[i]-27, 112, 22);
-        controls[(size_t)i].setBounds(knobX[i], knobY[i], 102, 102);
+        const bool top = i < 4;
+        const int x = top ? rowLeft4 + i * pitch : rowLeft3 + (i - 4) * pitch;
+        const int y = top ? 150 : 320;
+        controlLabels[(size_t)i].setBounds(x - 8, y - 26, pitch + 16, 22);
+        controls[(size_t)i].setBounds(x, y, pitch, 136);
     }
-    output.setBounds(1020, 500, 170, 36);
+    output.setBounds(bayLeft + (bayWidth - 210) / 2, 500, 210, 46);
     resetWeights.setBounds(440, 28, 140, 30);
     resetMutes.setBounds(590, 28, 140, 30);
 }
@@ -312,18 +340,20 @@ void AutoAiutoAudioProcessorEditor::resized()
 void AutoAiutoAudioProcessorEditor::timerCallback()
 {
     const auto activity = processor.getActivity();
-    const auto gains = processor.getGainDb();
-    const auto ccs = processor.getSentCc();
     const auto dominant = processor.getDominantFlags();
-    const auto votes = processor.getVoteScores();
+    const float thresholdDb = (float) controls[4].getValue();
+    const float singleDb = (float) controls[5].getValue();
     for (int i = 0; i < 8; ++i)
     {
         const auto channel = (size_t)i;
         meters[channel].setLevel(activity[channel]);
-        gainReadouts[channel].setText(juce::String(gains[channel], 1) + " dB  CC" + juce::String(ccs[channel]),
-                                      juce::dontSendNotification);
-        voteReadouts[channel].setText("VOTE " + juce::String((int) std::round(votes[channel] * 100.0f)),
-                                      juce::dontSendNotification);
-        gainReadouts[channel].setColour(juce::Label::textColourId, dominant[channel] ? amber : mutedCream);
+        meters[channel].setMarkers(thresholdDb, singleDb <= -59.5f ? -100.0f : singleDb);
+
+        const bool muted = muteButtons[channel].getToggleState();
+        const float weighted = activity[channel] * (float) weights[channel].getValue() * 0.01f;
+        const float db = weighted > 1.0e-6f ? juce::Decibels::gainToDecibels(weighted) : -200.0f;
+        levelReadouts[channel].setText(muted || db < -96.0f ? juce::String("--") : juce::String(db, 1) + " dB",
+                                       juce::dontSendNotification);
+        levelReadouts[channel].setColour(juce::Label::textColourId, dominant[channel] ? amber : mutedCream);
     }
 }
