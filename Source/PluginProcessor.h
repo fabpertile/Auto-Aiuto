@@ -52,5 +52,21 @@ private:
     int bridgeSocket = -1;
     int samplesUntilNextSend = 0;
     bool wasEnabled = false;
+
+    // Parameter handles resolved once at construction. Looking parameters up by name in
+    // processBlock built strings (heap allocation) and hashed them every block.
+    struct ParamHandles
+    {
+        std::atomic<float> *attack = nullptr, *hold = nullptr, *decay = nullptr, *release = nullptr,
+                           *maxAtt = nullptr, *threshold = nullptr, *singleBelow = nullptr,
+                           *trim = nullptr, *enabled = nullptr;
+        std::array<std::atomic<float>*, 8> weight{}, mute{};
+    } params;
+
+    // Control stream: send on change (<= 30/s) plus a slow heartbeat so a bridge that starts
+    // later, or an IAC port that appears later, resynchronises within half a second.
+    std::array<unsigned char,8> lastSentCc{};
+    bool hasSentOnce = false;
+    int samplesUntilHeartbeat = 0;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AutoAiutoAudioProcessor)
 };

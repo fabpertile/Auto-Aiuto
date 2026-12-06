@@ -106,12 +106,18 @@ void AutoAiutoLookAndFeel::drawToggleButton(juce::Graphics& g, juce::ToggleButto
 
 void AutoAiutoLevelMeter::setLevel(float linear)
 {
+    const float oldLevel = levelDb, oldPeak = peakDb;
     levelDb = linear > 0.000001f ? juce::Decibels::gainToDecibels(linear) : -60.0f;
     levelDb = juce::jlimit(-60.0f, 0.0f, levelDb);
     if (levelDb >= peakDb) { peakDb = levelDb; peakHoldTicks = 20; }       // ~1.3 s hold at 15 Hz
     else if (peakHoldTicks > 0) --peakHoldTicks;
     else peakDb = juce::jmax(levelDb, peakDb - 3.0f);
-    repaint();
+
+    // The ladder has 2 dB segments; repaint only when a lit segment can actually change.
+    constexpr float segmentDb = 2.0f;
+    const auto segment = [](float db) { return (int) std::floor((db + 60.0f) / segmentDb); };
+    if (segment(levelDb) != segment(oldLevel) || segment(peakDb) != segment(oldPeak))
+        repaint();
 }
 
 void AutoAiutoLevelMeter::paint(juce::Graphics& g)

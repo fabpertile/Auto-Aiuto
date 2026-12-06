@@ -21,7 +21,11 @@ public:
     // Linear detector level in; shown as a -60..0 dBFS LED ladder with peak hold.
     void setLevel(float linear);
     // Threshold and single-mic levels in dBFS, drawn as markers beside the ladder (hidden below -60).
-    void setMarkers(float thresholdDb, float singleDb) { thresholdMarkerDb = thresholdDb; singleMarkerDb = singleDb; }
+    void setMarkers(float thresholdDb, float singleDb)
+    {
+        if (thresholdDb == thresholdMarkerDb && singleDb == singleMarkerDb) return;
+        thresholdMarkerDb = thresholdDb; singleMarkerDb = singleDb; repaint();
+    }
     void paint(juce::Graphics&) override;
 private:
     float levelDb = -60.0f, peakDb = -60.0f, thresholdMarkerDb = -100.0f, singleMarkerDb = -100.0f;

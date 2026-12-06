@@ -21,17 +21,19 @@ static std::string midiName(MIDIObjectRef object)
     return ok ? std::string(buffer) : std::string{};
 }
 
-static MIDIEndpointRef findIACBus1()
+static MIDIEndpointRef findIACBus1(bool verbose = true)
 {
     const ItemCount total = MIDIGetNumberOfDestinations();
-    std::printf("Available CoreMIDI destinations (%u):\n", (unsigned) total);
+    if (verbose)
+        std::printf("Available CoreMIDI destinations (%u):\n", (unsigned) total);
     MIDIEndpointRef match = 0;
 
     for (ItemCount i = 0; i < total; ++i)
     {
         const MIDIEndpointRef candidate = MIDIGetDestination(i);
         const std::string name = midiName(candidate);
-        std::printf("  %u: %s\n", (unsigned) i + 1, name.empty() ? "(unnamed)" : name.c_str());
+        if (verbose)
+            std::printf("  %u: %s\n", (unsigned) i + 1, name.empty() ? "(unnamed)" : name.c_str());
 
         // CoreMIDI commonly exposes an IAC port as "Bus 1", not "IAC Bus 1".
         if (name == "IAC Bus 1" || name == "Bus 1" ||
@@ -39,10 +41,13 @@ static MIDIEndpointRef findIACBus1()
             match = candidate;
     }
 
-    if (match != 0)
-        std::printf("Selected IAC MIDI destination: %s\n", midiName(match).c_str());
-    else
-        std::printf("No matching IAC Bus 1 destination found. Check that the IAC Driver is online.\n");
+    if (verbose)
+    {
+        if (match != 0)
+            std::printf("Selected IAC MIDI destination: %s\n", midiName(match).c_str());
+        else
+            std::printf("No matching IAC Bus 1 destination found. Check that the IAC Driver is online.\n");
+    }
 
     return match;
 }
@@ -82,7 +87,13 @@ int main()
     std::array<unsigned char, 12> packet{};
     std::array<int, 8> lastValues{};
     lastValues.fill(-1);
-    auto lastNotice = std::chrono::steady_clock::now() - std::chrono::seconds(5);
+    // Rescan for IAC Bus 1 at most every 2 s while it is missing, and say so at most every 30 s,
+    // so a missing IAC Driver cannot flood the log or burn CPU.
+    auto lastScan = std::chrono::steady_clock::now();
+    auto lastNotice = std::chrono::steady_clock::now();
+    // MIDI send log lines are summarised at most once per second.
+    auto lastSendLog = std::chrono::steady_clock::now() - std::chrono::seconds(5);
+    int sendsSinceLog = 0;
 
     while (true)
     {
@@ -100,11 +111,15 @@ int main()
 
             if (destination == 0)
             {
-                destination = findIACBus1();
+                const auto now = std::chrono::steady_clock::now();
+                if (now - lastScan < std::chrono::seconds(2))
+                    continue;
+                lastScan = now;
+                const bool announce = now - lastNotice > std::chrono::seconds(30);
+                destination = findIACBus1(announce);
                 if (destination == 0)
                 {
-                    const auto now = std::chrono::steady_clock::now();
-                    if (now - lastNotice > std::chrono::seconds(10))
+                    if (announce)
                         lastNotice = now;
                     continue;
                 }
@@ -130,10 +145,17 @@ int main()
             }
             if (hasChanges && midiPacket != nullptr) {
                 const OSStatus sendStatus = MIDISend(output, destination, &packetList);
-                std::printf("MIDI send: %s (status %d). CC7 on ch1-8: %d %d %d %d %d %d %d %d\n",
-                            sendStatus == noErr ? "success" : "FAILED", (int) sendStatus,
-                            lastValues[0], lastValues[1], lastValues[2], lastValues[3],
-                            lastValues[4], lastValues[5], lastValues[6], lastValues[7]);
+                ++sendsSinceLog;
+                const auto now = std::chrono::steady_clock::now();
+                if (sendStatus != noErr || now - lastSendLog >= std::chrono::seconds(1))
+                {
+                    std::printf("MIDI send: %s (status %d), %d update(s) since last line. CC7 on ch1-8: %d %d %d %d %d %d %d %d\n",
+                                sendStatus == noErr ? "success" : "FAILED", (int) sendStatus, sendsSinceLog,
+                                lastValues[0], lastValues[1], lastValues[2], lastValues[3],
+                                lastValues[4], lastValues[5], lastValues[6], lastValues[7]);
+                    lastSendLog = now;
+                    sendsSinceLog = 0;
+                }
             }
         }
         else if (count < 0)

@@ -74,6 +74,21 @@ AutoAiutoAudioProcessor::AutoAiutoAudioProcessor()
     .withOutput("Audio Pass-through 1-8", juce::AudioChannelSet::discreteChannels(8), true)),
   parameters(*this,nullptr,"AUTOAIUTO",makeParams())
 {
+    const auto handle = [this](const juce::String& id) { return parameters.getRawParameterValue(id); };
+    params.attack = handle("gainAttack");
+    params.hold = handle("hold");
+    params.decay = handle("decay");
+    params.release = handle("gainRelease");
+    params.maxAtt = handle("maxatt");
+    params.threshold = handle("threshold");
+    params.singleBelow = handle("singleBelow");
+    params.trim = handle("trim");
+    params.enabled = handle("enabled");
+    for (int c = 0; c < 8; ++c)
+    {
+        params.weight[(size_t) c] = handle("weight" + juce::String(c + 1));
+        params.mute[(size_t) c] = handle("mute" + juce::String(c + 1));
+    }
 }
 
 bool AutoAiutoAudioProcessor::isBusesLayoutSupported(const BusesLayout& l) const {
@@ -100,6 +115,8 @@ void AutoAiutoAudioProcessor::prepareToPlay(double sr,int) {
     holdActive.fill(false);
     yielding.fill(false);
     samplesUntilNextSend=0;
+    samplesUntilHeartbeat=0;
+    hasSentOnce=false;
     wasEnabled=false;
 
     if (bridgeSocket >= 0)
@@ -131,15 +148,15 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
     if(audio.getNumChannels()<8 || n==0)
         return;
 
-    const float attackMs=parameters.getRawParameterValue("gainAttack")->load();
-    const float holdMs=parameters.getRawParameterValue("hold")->load();
-    const float decayMs=parameters.getRawParameterValue("decay")->load();
-    const float releaseMs=parameters.getRawParameterValue("gainRelease")->load();
-    const float maxAtt=parameters.getRawParameterValue("maxatt")->load();
-    const float thresholdLinear=juce::Decibels::decibelsToGain(parameters.getRawParameterValue("threshold")->load());
-    const float singleBelowDbfs=parameters.getRawParameterValue("singleBelow")->load();
-    const float trim=juce::Decibels::decibelsToGain(parameters.getRawParameterValue("trim")->load());
-    const bool enabled=parameters.getRawParameterValue("enabled")->load()>0.5f;
+    const float attackMs=params.attack->load();
+    const float holdMs=params.hold->load();
+    const float decayMs=params.decay->load();
+    const float releaseMs=params.release->load();
+    const float maxAtt=params.maxAtt->load();
+    const float thresholdLinear=juce::Decibels::decibelsToGain(params.threshold->load());
+    const float singleBelowDbfs=params.singleBelow->load();
+    const float trim=juce::Decibels::decibelsToGain(params.trim->load());
+    const bool enabled=params.enabled->load()>0.5f;
 
     const auto coefficientForMs = [this](float ms)
     {
@@ -172,10 +189,8 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
         detectors[channel].process(std::sqrt(sumSquares/(float)n),n);
         envelope[channel]=detectors[channel].level();
 
-        const auto weightId = "weight" + juce::String(c + 1);
-        const auto muteId = "mute" + juce::String(c + 1);
-        const float weight = parameters.getRawParameterValue(weightId)->load() * 0.01f;
-        const bool muted = parameters.getRawParameterValue(muteId)->load() > 0.5f;
+        const float weight = params.weight[channel]->load() * 0.01f;
+        const bool muted = params.mute[channel]->load() > 0.5f;
         weightedActivity[channel] = muted ? 0.0f : envelope[channel] * weight;
         active[channel] = detectors[channel].isActive() && weightedActivity[channel] > tinyLevel &&
                          weightedActivity[channel] >= thresholdLinear;
@@ -286,10 +301,17 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
         dominantFlags[channel]=isDominant[channel];
     }
 
-    // Limit the control stream to 30 updates per second. Send a disable packet once
-    // when automation is switched off so the bridge resets its change filter.
+    // Control stream: at most 30 packets/s, and only when a fader value has changed, plus a
+    // 2 Hz heartbeat so the bridge resynchronises if it starts (or IAC appears) later.
+    // A disable packet is sent once when automation is switched off so the bridge resets
+    // its change filter.
     if(bridgeSocket>=0) {
-        const bool shouldSend = enabled ? (samplesUntilNextSend<=0) : wasEnabled;
+        bool changed = !hasSentOnce;
+        for(int c=0;c<8;++c)
+            if(bridgePacket[4+c]!=lastSentCc[(size_t)c])
+                changed=true;
+        const bool shouldSend = enabled ? ((changed && samplesUntilNextSend<=0) || samplesUntilHeartbeat<=0)
+                                        : wasEnabled;
         if(shouldSend) {
             sockaddr_in destination{};
             destination.sin_family=AF_INET;
@@ -297,11 +319,16 @@ void AutoAiutoAudioProcessor::processBlock(juce::AudioBuffer<float>& audio,juce:
             destination.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
             ::sendto(bridgeSocket,bridgePacket,sizeof(bridgePacket),0,
                      reinterpret_cast<sockaddr*>(&destination),sizeof(destination));
+            for(int c=0;c<8;++c)
+                lastSentCc[(size_t)c]=bridgePacket[4+c];
+            hasSentOnce=enabled;
             samplesUntilNextSend=std::max(1,(int)std::round(sampleRate/30.0));
+            samplesUntilHeartbeat=std::max(1,(int)std::round(sampleRate/2.0));
         }
     }
 
     samplesUntilNextSend-=n;
+    samplesUntilHeartbeat-=n;
     wasEnabled=enabled;
 
     // Intentionally no audio writes: the eight-channel signal passes through unchanged.
