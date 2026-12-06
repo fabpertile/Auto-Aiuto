@@ -22,7 +22,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem = NSStatusBar.system.statusItem(withLength: 34)
+        statusItem.autosaveName = "AUTOAIUTOBridge"
+        statusItem.isVisible = true
+        statusItem.behavior = []
         let menu = buildMenu()
         menu.delegate = self
         statusItem.menu = menu
@@ -69,6 +72,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: - Presentation
 
+    /// Draws "AA" as a bitmap so the item has a fixed, solid footprint in the menu bar.
+    private func glyphImage(colour: NSColor, size: NSSize) -> NSImage {
+        let image = NSImage(size: size, flipped: false) { rect in
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: rect.height * 0.78, weight: .heavy),
+                .foregroundColor: colour
+            ]
+            let text = NSAttributedString(string: "AA", attributes: attrs)
+            let ts = text.size()
+            text.draw(at: NSPoint(x: (rect.width - ts.width) / 2, y: (rect.height - ts.height) / 2))
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }
+
+    /// True when the status item's window is genuinely on a screen. macOS silently drops menu-bar
+    /// items that do not fit (a crowded bar, or the notch), or that the user has disallowed.
+    private var statusItemIsOnScreen: Bool {
+        guard let window = statusItem?.button?.window else { return false }
+        guard window.occlusionState.contains(.visible) else { return false }
+        return NSScreen.screens.contains { $0.frame.intersects(window.frame) }
+    }
+
+    private var offscreenChecks = 0
+
+    /// Fallback: if the menu-bar item is not actually visible, show a Dock icon instead so the
+    /// same menu stays reachable (right-click or hold the Dock icon).
+    private func updateDockFallback() {
+        if statusItemIsOnScreen {
+            offscreenChecks = 0
+            if NSApp.activationPolicy() != .accessory { NSApp.setActivationPolicy(.accessory) }
+        } else {
+            offscreenChecks += 1
+            if offscreenChecks >= 2 && NSApp.activationPolicy() != .regular {
+                NSApp.setActivationPolicy(.regular)
+            }
+        }
+        if NSApp.activationPolicy() == .regular, let ready = lastReady {
+            NSApp.applicationIconImage = glyphImage(colour: ready ? .systemGreen : .darkGray,
+                                                    size: NSSize(width: 128, height: 128))
+        }
+    }
+
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        statusItem?.menu
+    }
+
+    private var lastReady: Bool?
+
     /// Black on a light menu bar. On a dark menu bar pure black would vanish, so use a mid grey there.
     private func offColour() -> NSColor {
         let appearance = statusItem?.button?.effectiveAppearance ?? NSApp.effectiveAppearance
@@ -80,14 +133,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let running = isRunning
         let iac = hasIACBus
         let ready = running && iac
+        lastReady = ready
 
+        let glyphColour: NSColor = ready ? NSColor.systemGreen : offColour()
         if let button = statusItem?.button {
-            button.attributedTitle = NSAttributedString(
-                string: "AA",
-                attributes: [
-                    .font: NSFont.systemFont(ofSize: 13, weight: .heavy),
-                    .foregroundColor: ready ? NSColor.systemGreen : offColour()
-                ])
+            button.title = ""
+            button.image = glyphImage(colour: glyphColour, size: NSSize(width: 30, height: 18))
+            button.imagePosition = .imageOnly
             if ready {
                 button.toolTip = "AUTO AIUTO Bridge — on (IAC Bus 1 connected)"
             } else if running {
@@ -108,6 +160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         startItem?.isEnabled = !running
         stopItem?.isEnabled = running
         loginItem?.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        updateDockFallback()
     }
 
     private func buildMenu() -> NSMenu {
