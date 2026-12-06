@@ -7,7 +7,6 @@ import ServiceManagement
 /// The "AA" glyph is green while the bridge is running AND the IAC Bus 1 destination
 /// exists (i.e. faders can actually reach Nuendo). Otherwise it is black. The bridge
 /// starts automatically when the app launches.
-@main
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private var bridge: Process?
@@ -236,5 +235,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert.informativeText = message
         alert.alertStyle = .warning
         alert.runModal()
+    }
+}
+
+/// Explicit entry point. A bare `@main` on the delegate only works when a nib or storyboard
+/// instantiates it; this bundle has none, so the delegate was never created and the app
+/// sat in Activity Monitor with no menu-bar item and no bridge running.
+@main
+struct BridgeMain {
+    @MainActor
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        app.run()
+        withExtendedLifetime(delegate) {}
     }
 }
