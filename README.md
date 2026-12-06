@@ -50,3 +50,12 @@ The bridge listens on localhost UDP port 49321 and sends MIDI to the IAC destina
 GitHub Actions builds the macOS universal VST3 and companion MIDI bridge using JUCE 8.0.6. Download the `AUTO-AIUTO-VST3-mac` and `AUTO-AIUTO-MIDI-Bridge-mac` artifacts from the same successful Actions run.
 
 The configured macOS deployment target is 10.15, which includes Ventura 13 as a deployment target, but the compiled build still requires testing in the target Nuendo/macOS environment before production use.
+
+## Dominance logic
+
+- **Speech-band detector.** The level detectors listen to a copy of each input (HPF 120 Hz plus a +6 dB 1-5 kHz band). The audio is never altered.
+- **Threshold.** A mic whose detector level is below this dBFS value never takes part in dominance. Set it just above the room noise.
+- **Leader holds until challenged.** The dominant mic never yields to silence or background noise. It keeps dominance (no timeout) until another mic breaks the Threshold, and then the loudest such mic takes over. While the leader is still talking, a challenger or co-dominant mic must be within 3 dB of the level the leader was talking at.
+- **Max three.** Never more than three mics are dominant at once.
+- **Voting.** Leader changes use votes leaky-integrated over ~200 ms, so a single-block spike cannot take the lead. The VOTE readout under each strip shows the score (0-100).
+- **Single mic below.** While the leader's detector level is under this threshold only the leader is dominant. The bottom of the dial is OFF.

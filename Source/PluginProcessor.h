@@ -3,6 +3,8 @@
 #include <array>
 #include <cstdint>
 #include "ActivityDetector.h"
+#include "DominanceArbiter.h"
+#include "SpeechBandFilter.h"
 
 class AutoAiutoAudioProcessor : public juce::AudioProcessor {
 public:
@@ -33,12 +35,16 @@ public:
     // mic is currently in the dominant/co-dominant cohort.
     std::array<int,8> getSentCc() const;
     std::array<bool,8> getDominantFlags() const;
+    // Leaky-integrated vote score (0..1) per mic: how consistently it has been the loudest.
+    std::array<float,8> getVoteScores() const;
 private:
     std::array<float,8> envelope{}, gainDb{}, smoothedGainDb{};
     std::array<int,8> sentCc{};
     std::array<bool,8> dominantFlags{};
     std::array<ActivityDetector,8> detectors;
-    int64_t arrayIdleSamples = 0;
+    std::array<SpeechBandFilter,8> speechFilters;
+    DominanceArbiter arbiter;
+    std::array<float,8> voteScores{};
     std::array<int64_t,8> holdRemainingSamples{};
     std::array<bool,8> holdActive{}, yielding{};
     int dominantChannel = -1;
@@ -46,5 +52,21 @@ private:
     int bridgeSocket = -1;
     int samplesUntilNextSend = 0;
     bool wasEnabled = false;
+
+    // Parameter handles resolved once at construction. Looking parameters up by name in
+    // processBlock built strings (heap allocation) and hashed them every block.
+    struct ParamHandles
+    {
+        std::atomic<float> *attack = nullptr, *hold = nullptr, *decay = nullptr, *release = nullptr,
+                           *maxAtt = nullptr, *threshold = nullptr, *singleBelow = nullptr,
+                           *trim = nullptr, *enabled = nullptr;
+        std::array<std::atomic<float>*, 8> weight{}, mute{};
+    } params;
+
+    // Control stream: send on change (<= 30/s) plus a slow heartbeat so a bridge that starts
+    // later, or an IAC port that appears later, resynchronises within half a second.
+    std::array<unsigned char,8> lastSentCc{};
+    bool hasSentOnce = false;
+    int samplesUntilHeartbeat = 0;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AutoAiutoAudioProcessor)
 };
