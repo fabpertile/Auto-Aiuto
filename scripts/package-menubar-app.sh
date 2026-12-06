@@ -46,11 +46,16 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>
 PLIST
+
+# Apple Silicon refuses unsigned code; ad-hoc sign the nested bridge first, then the bundle.
+codesign --force --sign - "$APP/Contents/Resources/AUTOAIUTO_MIDI_Bridge"
+codesign --force --deep --sign - "$APP"
 
 ditto -c -k --sequesterRsrc --keepParent "$APP" "$BUILD_DIR/AUTO-AIUTO-Bridge-mac.zip"
 echo "Created $BUILD_DIR/AUTO-AIUTO-Bridge-mac.zip"
